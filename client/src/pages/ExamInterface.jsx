@@ -8,6 +8,7 @@ import {
   Send,
   Delete,
   X,
+  LayoutGrid,
 } from 'lucide-react';
 import MathText from '../components/MathText';
 import ZoomableImage from '../components/ZoomableImage';
@@ -47,6 +48,7 @@ export default function ExamInterface() {
   const [attemptId, setAttemptId] = useState(null);
   const [answersMap, setAnswersMap] = useState({});
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const [lang, setLang] = useState('en');
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [tabWarnings, setTabWarnings] = useState(0);
@@ -421,69 +423,84 @@ export default function ExamInterface() {
 
   return (
     <div
-      className="min-h-screen flex flex-col bg-slate-100 select-none"
+      className="min-h-screen flex flex-col overflow-x-hidden bg-slate-100 select-none"
       onContextMenu={(e) => e.preventDefault()}
       onCopy={(e) => e.preventDefault()}
       onPaste={(e) => e.preventDefault()}
       onCut={(e) => e.preventDefault()}
     >
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-300 bg-slate-900 px-4 py-3 text-white shadow-sm">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 text-[11px] font-semibold text-cyan-300">
-              <img
-                src="/spectrum-logo.jpg"
-                alt="Spectrum CBT"
-                className="h-5 w-5 rounded-full object-cover"
-              />
-              <span>Spectrum CBT — Spectrum Career Institute, Giridih</span>
+      <header className="sticky top-0 z-30 border-b border-slate-700 bg-slate-900 px-3 py-2.5 text-white shadow-sm sm:px-4 sm:py-3">
+        <div className="mx-auto max-w-7xl space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-cyan-300 sm:text-[11px]">
+                <img
+                  src="/spectrum-logo.jpg"
+                  alt="Spectrum CBT"
+                  className="h-4 w-4 shrink-0 rounded-full object-cover sm:h-5 sm:w-5"
+                />
+                <span className="truncate">Spectrum CBT — Spectrum Career Institute</span>
+              </div>
+              <h1 className="mt-0.5 truncate text-xs font-bold sm:text-base">{test.title}</h1>
             </div>
-            <h1 className="mt-0.5 text-sm font-bold sm:text-base">{test.title}</h1>
-            <div className="mt-1 flex flex-wrap gap-1.5">
-              {subjects.map((subj) => {
-                const isActiveSubj = currentQuestion.subject === subj;
-                return (
-                  <button
-                    key={subj}
-                    type="button"
-                    onClick={() => {
-                      const targetIdx = questions.findIndex((q) => q.subject === subj);
-                      if (targetIdx >= 0) commitTimeAndNavigate(targetIdx);
-                    }}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                      isActiveSubj
-                        ? 'bg-cyan-500 text-slate-950'
-                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    {subj}
-                  </button>
-                );
-              })}
+
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+              <button
+                type="button"
+                onClick={() => setLang((prev) => (prev === 'en' ? 'hi' : 'en'))}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-semibold text-cyan-300 hover:bg-slate-700 sm:px-3 sm:text-xs"
+              >
+                <Languages className="h-3.5 w-3.5" />
+                <span className="hidden xs:inline sm:inline">{lang === 'en' ? 'EN' : 'HI'}</span>
+              </button>
+
+              <div
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-mono text-xs font-bold sm:gap-1.5 sm:px-3 sm:text-sm ${
+                  remainingSeconds <= 300
+                    ? 'bg-red-600 text-white animate-pulse'
+                    : 'bg-blue-600 text-white'
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                {formatTimer(remainingSeconds)}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMobilePaletteOpen(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 lg:hidden"
+                aria-label="Open Question Palette"
+              >
+                <LayoutGrid className="h-3.5 w-3.5 text-cyan-300" />
+                <span>
+                  {statusCounts.answered + statusCounts.answered_and_marked}/{questions.length}
+                </span>
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setLang((prev) => (prev === 'en' ? 'hi' : 'en'))}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-slate-700"
-            >
-              <Languages className="h-3.5 w-3.5" />
-              {lang === 'en' ? 'English' : 'हिंदी'}
-            </button>
-
-            <div
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-mono text-sm font-bold ${
-                remainingSeconds <= 300
-                  ? 'bg-red-600 text-white animate-pulse'
-                  : 'bg-blue-600 text-white'
-              }`}
-            >
-              <Clock className="h-4 w-4" />
-              {formatTimer(remainingSeconds)}
-            </div>
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {subjects.map((subj) => {
+              const isActiveSubj = currentQuestion.subject === subj;
+              return (
+                <button
+                  key={subj}
+                  type="button"
+                  onClick={() => {
+                    const targetIdx = questions.findIndex((q) => q.subject === subj);
+                    if (targetIdx >= 0) commitTimeAndNavigate(targetIdx);
+                  }}
+                  className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                    isActiveSubj
+                      ? 'bg-cyan-500 text-slate-950'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {subj}
+                </button>
+              );
+            })}
           </div>
         </div>
       </header>
@@ -504,15 +521,15 @@ export default function ExamInterface() {
       )}
 
       {/* Main Split Area */}
-      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4 lg:flex-row">
+      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-2.5 sm:p-4 lg:flex-row">
         {/* Left Question Area */}
-        <div className="flex flex-1 flex-col rounded-2xl border border-slate-200 bg-white shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-6 py-3.5">
+        <div className="flex min-w-0 flex-1 flex-col rounded-2xl border border-slate-200 bg-white shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-3.5">
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold text-slate-900">
                 Question No. {currentIndex + 1}
               </span>
-              <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
+              <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 sm:text-xs">
                 {currentQuestion.questionType}
               </span>
             </div>
@@ -522,15 +539,15 @@ export default function ExamInterface() {
             </div>
           </div>
 
-          <div className="flex-1 p-6 space-y-6">
-            <div className="text-base leading-relaxed text-slate-900 space-y-3">
+          <div className="flex-1 min-w-0 p-4 space-y-5 sm:p-6 sm:space-y-6">
+            <div className="min-w-0 overflow-x-auto text-[15px] leading-relaxed text-slate-900 space-y-3 sm:text-base">
               <MathText text={qText} />
               {currentQuestion.questionImageUrl && (
                 <div>
                   <ZoomableImage
                     src={currentQuestion.questionImageUrl}
                     alt="Question diagram"
-                    className="max-h-64"
+                    className="max-h-60 sm:max-h-72"
                   />
                 </div>
               )}
@@ -538,7 +555,7 @@ export default function ExamInterface() {
 
             {/* Options or Virtual Numeric Keypad */}
             {currentQuestion.questionType === 'NUMERICAL' ? (
-              <div className="max-w-xs space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <div className="mx-auto w-full max-w-xs space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:mx-0">
                 <label className="block text-xs font-semibold uppercase text-slate-500">
                   Numerical Answer
                 </label>
@@ -555,7 +572,7 @@ export default function ExamInterface() {
                       key={key}
                       type="button"
                       onClick={() => handleKeypadPress(key)}
-                      className="rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-bold text-slate-800 hover:bg-cyan-50 active:bg-cyan-100"
+                      className="rounded-xl border border-slate-300 bg-white py-3 text-base font-bold text-slate-800 hover:bg-cyan-50 active:bg-cyan-100 sm:py-2.5 sm:text-sm"
                     >
                       {key}
                     </button>
@@ -563,14 +580,14 @@ export default function ExamInterface() {
                   <button
                     type="button"
                     onClick={() => handleKeypadPress('BACK')}
-                    className="col-span-2 flex items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100"
+                    className="col-span-2 flex items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100 sm:py-2"
                   >
                     <Delete className="h-4 w-4" /> Backspace
                   </button>
                   <button
                     type="button"
                     onClick={() => handleKeypadPress('CLEAR')}
-                    className="rounded-xl border border-red-300 bg-red-50 py-2 text-xs font-bold text-red-700 hover:bg-red-100"
+                    className="rounded-xl border border-red-300 bg-red-50 py-2.5 text-xs font-bold text-red-700 hover:bg-red-100 sm:py-2"
                   >
                     Clear
                   </button>
@@ -636,42 +653,42 @@ export default function ExamInterface() {
           </div>
 
           {/* Bottom Action Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-6 py-4 rounded-b-2xl">
-            <div className="flex flex-wrap gap-2">
+          <div className="sticky bottom-0 z-20 flex flex-col gap-2.5 border-t border-slate-200 bg-slate-50/95 backdrop-blur-xs px-3.5 py-3 rounded-b-2xl sm:static sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-4">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
               <button
                 type="button"
                 onClick={handleSaveAndNext}
-                className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                className="col-span-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 active:scale-[0.99] sm:col-span-1 sm:py-2"
               >
-                Save & Next
-              </button>
-              <button
-                type="button"
-                onClick={handleClearResponse}
-                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                Clear Response
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveAndMark}
-                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-600"
-              >
-                Save & Mark for Review
+                Save &amp; Next
               </button>
               <button
                 type="button"
                 onClick={handleMarkAndNext}
-                className="rounded-xl bg-purple-600 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-700"
+                className="rounded-xl bg-purple-600 px-3 py-2 text-xs font-semibold text-white hover:bg-purple-700 sm:px-4"
               >
-                Mark for Review & Next
+                Mark &amp; Next
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveAndMark}
+                className="rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-white hover:bg-amber-600 sm:px-4"
+              >
+                Save &amp; Mark
+              </button>
+              <button
+                type="button"
+                onClick={handleClearResponse}
+                className="col-span-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 sm:col-span-1"
+              >
+                Clear Response
               </button>
             </div>
 
             <button
               type="button"
               onClick={() => setConfirmSubmit(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 px-5 py-2 text-xs font-bold text-white shadow-sm hover:from-blue-700 hover:to-cyan-700"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:from-blue-700 hover:to-cyan-700 sm:w-auto sm:py-2"
             >
               <Send className="h-3.5 w-3.5" />
               Submit Test
@@ -679,8 +696,8 @@ export default function ExamInterface() {
           </div>
         </div>
 
-        {/* Right Sidebar: NTA Question Palette */}
-        <aside className="w-full lg:w-80 shrink-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs flex flex-col gap-5">
+        {/* Desktop Right Sidebar: NTA Question Palette */}
+        <aside className="hidden lg:flex w-80 shrink-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs flex-col gap-5">
           <div>
             <h2 className="text-sm font-bold text-slate-900 mb-3">Question Palette</h2>
             <div className="grid grid-cols-2 gap-2 text-xs">
@@ -746,6 +763,96 @@ export default function ExamInterface() {
           </div>
         </aside>
       </div>
+
+      {/* Mobile / Tablet Question Palette Drawer */}
+      {mobilePaletteOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/60 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobilePaletteOpen(false)}
+        >
+          <div
+            className="flex h-full w-full max-w-sm flex-col bg-white p-5 shadow-2xl overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Question Palette</h2>
+                <p className="text-xs text-slate-500">Tap a question number to jump</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobilePaletteOpen(false)}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
+                aria-label="Close palette"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs mb-5">
+              <div className="flex items-center gap-2">
+                <span className="h-5 w-5 rounded bg-slate-200 border border-slate-300 text-center leading-5 font-bold text-slate-700">
+                  {statusCounts.not_visited}
+                </span>
+                <span className="text-slate-600">Not Visited</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="h-5 w-5 rounded bg-red-500 text-center leading-5 font-bold text-white">
+                  {statusCounts.not_answered}
+                </span>
+                <span className="text-slate-600">Not Answered</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="h-5 w-5 rounded bg-emerald-500 text-center leading-5 font-bold text-white">
+                  {statusCounts.answered}
+                </span>
+                <span className="text-slate-600">Answered</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="h-5 w-5 rounded bg-purple-600 text-center leading-5 font-bold text-white">
+                  {statusCounts.marked_for_review}
+                </span>
+                <span className="text-slate-600">Marked</span>
+              </div>
+              <div className="col-span-2 flex items-center gap-2">
+                <span className="relative h-5 w-5 rounded bg-purple-600 text-center leading-5 font-bold text-white">
+                  {statusCounts.answered_and_marked}
+                  <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 border border-white" />
+                </span>
+                <span className="text-slate-600">Answered &amp; Marked for Review</span>
+              </div>
+            </div>
+
+            <p className="mb-2.5 text-xs font-semibold uppercase text-slate-500">
+              All Questions ({questions.length})
+            </p>
+            <div className="grid grid-cols-5 gap-2 pb-6">
+              {questions.map((q, idx) => {
+                const st = answersMap[String(q._id)]?.status || 'not_visited';
+                const isCurrent = idx === currentIndex;
+                return (
+                  <button
+                    key={q._id}
+                    type="button"
+                    onClick={() => {
+                      commitTimeAndNavigate(idx);
+                      setMobilePaletteOpen(false);
+                    }}
+                    className={`h-11 rounded-xl border text-xs font-bold transition ${
+                      PALETTE_STYLES[st]
+                    } ${isCurrent ? 'ring-2 ring-blue-600 ring-offset-2' : ''}`}
+                  >
+                    {idx + 1}
+                    {st === 'answered_and_marked' && (
+                      <span className="absolute -bottom-1 -right-1 h-3 w-3 rounded-full bg-emerald-400 border-2 border-white" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Submit Confirmation Modal */}
       {confirmSubmit && (

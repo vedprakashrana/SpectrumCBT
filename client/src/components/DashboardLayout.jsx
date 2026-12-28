@@ -15,23 +15,23 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50">
+    <div className="min-h-screen flex flex-col overflow-x-hidden bg-slate-50">
       {/* Sticky White Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md shadow-xs">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-4 sm:px-6 sm:py-3">
           {/* Left: Logo + Wordmark */}
-          <Link to="/" className="flex items-center gap-2.5 shrink-0">
+          <Link to="/" className="flex min-w-0 items-center gap-2 sm:gap-2.5">
             <img
               src="/spectrum-logo.jpg"
               alt="Spectrum Career Institute, Giridih"
-              className="h-9 w-9 rounded-full object-cover ring-1 ring-slate-200"
+              className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-slate-200 sm:h-9 sm:w-9"
             />
-            <div className="whitespace-nowrap">
-              <div className="text-lg font-extrabold tracking-tight text-[#0f3460] leading-none">
+            <div className="min-w-0">
+              <div className="truncate text-base font-extrabold tracking-tight text-[#0f3460] leading-none sm:text-lg">
                 Spectrum <span className="text-cyan-600">CBT</span>
               </div>
               <div className="mt-1 h-[2px] w-full rounded-full bg-gradient-to-r from-amber-500 via-cyan-500 to-blue-700" />
-              <span className="mt-0.5 block text-[10px] font-medium text-slate-500">
+              <span className="mt-0.5 block truncate text-[9px] font-medium text-slate-500 sm:text-[10px]">
                 Spectrum Career Institute, Giridih
               </span>
             </div>
