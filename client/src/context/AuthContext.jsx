@@ -45,28 +45,9 @@ export function AuthProvider({ children }) {
       method: 'POST',
       body: JSON.stringify({ name, email, password, targetExam }),
     });
-    if (data.token && data.user) {
-      setStoredToken(data.token);
-      setUser(data.user);
-    }
-    return data;
-  };
-
-  const verifyOtp = async ({ email, otpCode }) => {
-    const data = await apiRequest('/auth/verify-otp', {
-      method: 'POST',
-      body: JSON.stringify({ email, otpCode }),
-    });
     setStoredToken(data.token);
     setUser(data.user);
     return data.user;
-  };
-
-  const resendOtp = async (email) => {
-    return apiRequest('/auth/resend-otp', {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    });
   };
 
   const logout = () => {
@@ -75,7 +56,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, verifyOtp, resendOtp, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
       {children}
     </AuthContext.Provider>
   );

@@ -23,13 +23,6 @@ export default function LoginPage() {
         replace: true,
       });
     } catch (err) {
-      if (err.data?.needsVerification) {
-        const targetEmail = err.data.email || email;
-        navigate(`/register?verify=1&email=${encodeURIComponent(targetEmail)}`, {
-          replace: true,
-        });
-        return;
-      }
       setError(err.message || 'Unable to sign in');
     } finally {
       setSubmitting(false);
