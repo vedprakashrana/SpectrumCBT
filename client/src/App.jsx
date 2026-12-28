@@ -56,6 +56,7 @@ export default function App() {
             <Route path="/admin/ai-generator" element={<Navigate to="/admin/json-importer" replace />} />
             <Route path="/admin/import-pdf" element={<AdminImportPdf />} />
             <Route path="/admin/questions" element={<AdminQuestions />} />
+            <Route path="/admin/question-bank" element={<AdminQuestions />} />
             <Route path="/admin/tests" element={<AdminTests />} />
             <Route path="/admin/tests/:testId/review" element={<AdminTestReview />} />
           </Route>

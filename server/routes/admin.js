@@ -566,23 +566,65 @@ router.post('/ai/translate-test/:testId', async (req, res) => {
 
 /**
  * GET /api/admin/questions
+ * Supports exam, subject, chapter, difficulty, questionType, search filters
+ * and returns aggregated subjectCounts & chapterCounts from MongoDB.
  */
 router.get('/questions', async (req, res) => {
   try {
-    const { exam, subject, difficulty, questionType, search } = req.query;
+    const { exam, subject, chapter, difficulty, questionType, search, limit } = req.query;
     const filter = {};
 
     if (exam) filter.exam = exam;
-    if (subject) filter.subject = new RegExp(`^${String(subject).trim()}$`, 'i');
+    if (subject) filter.subject = new RegExp(`^${String(subject).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+    if (chapter) filter.chapter = new RegExp(`^${String(chapter).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
     if (difficulty) filter.difficulty = difficulty;
     if (questionType) filter.questionType = questionType;
     if (search && String(search).trim()) {
-      const regex = new RegExp(String(search).trim(), 'i');
-      filter.$or = [{ questionText: regex }, { chapter: regex }, { conceptTag: regex }];
+      const regex = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ questionText: regex }, { chapter: regex }, { conceptTag: regex }, { subject: regex }];
     }
 
-    const questions = await Question.find(filter).sort({ createdAt: -1 }).limit(200);
-    return res.json({ questions });
+    const subjectMatch = {};
+    if (exam) subjectMatch.exam = exam;
+
+    const chapterMatch = { ...subjectMatch };
+    if (subject) chapterMatch.subject = filter.subject;
+
+    const maxLimit = Math.min(Math.max(Number(limit) || 500, 1), 2000);
+
+    const [questions, totalMatching, subjectAgg, chapterAgg] = await Promise.all([
+      Question.find(filter).sort({ subject: 1, chapter: 1, createdAt: -1 }).limit(maxLimit),
+      Question.countDocuments(filter),
+      Question.aggregate([
+        { $match: subjectMatch },
+        { $group: { _id: '$subject', count: { $sum: 1 } } },
+        { $sort: { _id: 1 } },
+      ]),
+      Question.aggregate([
+        { $match: chapterMatch },
+        { $group: { _id: { chapter: '$chapter', subject: '$subject' }, count: { $sum: 1 } } },
+        { $sort: { '_id.subject': 1, '_id.chapter': 1 } },
+      ]),
+    ]);
+
+    const subjectCounts = subjectAgg
+      .filter((s) => s._id)
+      .map((s) => ({ subject: s._id, count: s.count }));
+
+    const chapterCounts = chapterAgg
+      .filter((c) => c._id?.chapter)
+      .map((c) => ({
+        chapter: c._id.chapter,
+        subject: c._id.subject || 'General',
+        count: c.count,
+      }));
+
+    return res.json({
+      questions,
+      totalMatching,
+      subjectCounts,
+      chapterCounts,
+    });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to fetch questions', error: err.message });
   }
@@ -638,6 +680,72 @@ router.delete('/questions/:id', async (req, res) => {
     return res.json({ message: 'Question deleted' });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to delete question', error: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/tests/from-bank
+ * Creates a Test referencing existing Question IDs from the Question Bank (no duplication)
+ */
+router.post('/tests/from-bank', async (req, res) => {
+  try {
+    const {
+      title,
+      exam = 'JEE_MAIN',
+      testType = 'PART_TEST',
+      year,
+      shift = '',
+      durationMinutes = 180,
+      startTime,
+      endTime,
+      showResultImmediately = true,
+      status = 'draft',
+      questionIds,
+    } = req.body;
+
+    if (!title || !String(title).trim()) {
+      return res.status(400).json({ message: 'Test title is required' });
+    }
+    if (!['JEE_MAIN', 'JEE_ADVANCED', 'NEET'].includes(exam)) {
+      return res.status(400).json({ message: `Invalid exam type: ${exam}` });
+    }
+    if (!Array.isArray(questionIds) || questionIds.length === 0) {
+      return res.status(400).json({ message: 'Select at least 1 question from the Question Bank' });
+    }
+
+    const uniqueIds = [...new Set(questionIds.map((id) => String(id)))];
+    const foundQuestions = await Question.find({ _id: { $in: uniqueIds } });
+    if (foundQuestions.length === 0) {
+      return res.status(400).json({ message: 'None of the selected questions were found' });
+    }
+
+    const qMap = new Map(foundQuestions.map((q) => [String(q._id), q]));
+    const orderedQuestions = uniqueIds.map((id) => qMap.get(id)).filter(Boolean);
+    const totalMarks = orderedQuestions.reduce((sum, q) => sum + (Number(q.marks) || 4), 0);
+
+    const resolvedType = ['FULL_MOCK', 'PART_TEST', 'CHAPTER_TEST', 'PYQ'].includes(testType)
+      ? testType
+      : 'PART_TEST';
+
+    const test = await Test.create({
+      title: String(title).trim(),
+      exam,
+      testType: resolvedType,
+      ...(resolvedType === 'PYQ' && year ? { year: Number(year) } : {}),
+      ...(resolvedType === 'PYQ' && shift ? { shift: String(shift).trim() } : {}),
+      ...(startTime ? { startTime: new Date(startTime) } : {}),
+      ...(endTime ? { endTime: new Date(endTime) } : {}),
+      durationMinutes: Math.max(Number(durationMinutes) || 180, 5),
+      totalMarks: Math.max(totalMarks, 1),
+      questions: orderedQuestions.map((q) => q._id),
+      status: ['draft', 'published'].includes(status) ? status : 'draft',
+      showResultImmediately: Boolean(showResultImmediately),
+      createdBy: req.user._id,
+    });
+
+    return res.status(201).json({ test, testId: test._id });
+  } catch (err) {
+    return res.status(400).json({ message: err.message || 'Failed to create test from bank' });
   }
 });
 
