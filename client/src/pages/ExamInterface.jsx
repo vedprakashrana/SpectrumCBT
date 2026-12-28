@@ -59,6 +59,8 @@ export default function ExamInterface() {
   const questionStartRef = useRef(Date.now());
   const autoSubmittedRef = useRef(false);
   const answersMapRef = useRef({});
+  const currentQuestionIdRef = useRef(null);
+  const submitExamRef = useRef(null);
 
   // Start or resume attempt
   useEffect(() => {
@@ -116,16 +118,42 @@ export default function ExamInterface() {
     };
   }, [testId]);
 
+  const buildAnswersPayloadWithCurrentTime = useCallback(() => {
+    const mapCopy = { ...answersMapRef.current };
+    const activeQId = currentQuestionIdRef.current;
+    if (activeQId) {
+      const elapsed = Math.max(Math.floor((Date.now() - questionStartRef.current) / 1000), 0);
+      const prev = mapCopy[activeQId] || {
+        response: null,
+        status: 'not_answered',
+        timeSpentSeconds: 0,
+      };
+      mapCopy[activeQId] = {
+        ...prev,
+        status:
+          prev.status === 'not_visited'
+            ? hasAnswerValue(prev.response)
+              ? 'answered'
+              : 'not_answered'
+            : prev.status === 'not_answered' && hasAnswerValue(prev.response)
+              ? 'answered'
+              : prev.status,
+        timeSpentSeconds: (prev.timeSpentSeconds || 0) + elapsed,
+      };
+    }
+    return Object.entries(mapCopy).map(([questionId, val]) => ({
+      questionId,
+      response: val.response,
+      status: val.status,
+      timeSpentSeconds: val.timeSpentSeconds,
+    }));
+  }, []);
+
   const submitExam = useCallback(async () => {
     if (!attemptId || submitting) return;
     setSubmitting(true);
     try {
-      const answersPayload = Object.entries(answersMap).map(([questionId, val]) => ({
-        questionId,
-        response: val.response,
-        status: val.status,
-        timeSpentSeconds: val.timeSpentSeconds,
-      }));
+      const answersPayload = buildAnswersPayloadWithCurrentTime();
 
       await apiRequest(`/student/attempts/${attemptId}/submit`, {
         method: 'POST',
@@ -139,7 +167,9 @@ export default function ExamInterface() {
       setError(err.message || 'Failed to submit exam');
       setSubmitting(false);
     }
-  }, [attemptId, answersMap, navigate, submitting]);
+  }, [attemptId, buildAnswersPayloadWithCurrentTime, navigate, submitting]);
+
+  submitExamRef.current = submitExam;
 
   // Countdown timer
   useEffect(() => {
@@ -150,7 +180,7 @@ export default function ExamInterface() {
           clearInterval(interval);
           if (!autoSubmittedRef.current) {
             autoSubmittedRef.current = true;
-            submitExam();
+            submitExamRef.current?.();
           }
           return 0;
         }
@@ -158,9 +188,9 @@ export default function ExamInterface() {
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [attemptId, loading, submitExam]);
+  }, [attemptId, loading]);
 
-  // Tab switch detection + auto-submit on 3rd warning or exit/leave
+  // Tab switch detection + auto-submit ONLY on 3rd warning, pagehide, or actual unmount
   useEffect(() => {
     if (!attemptId) return undefined;
 
@@ -168,12 +198,7 @@ export default function ExamInterface() {
       if (autoSubmittedRef.current) return;
       autoSubmittedRef.current = true;
       const token = getStoredToken();
-      const answersPayload = Object.entries(answersMapRef.current).map(([questionId, val]) => ({
-        questionId,
-        response: val.response,
-        status: val.status,
-        timeSpentSeconds: val.timeSpentSeconds,
-      }));
+      const answersPayload = buildAnswersPayloadWithCurrentTime();
       localStorage.removeItem(`nta_exam_backup_${attemptId}`);
       fetch(`${API_BASE_URL}/student/attempts/${attemptId}/submit`, {
         method: 'POST',
@@ -194,7 +219,7 @@ export default function ExamInterface() {
             setTabWarnings(data.tabSwitchWarnings);
             if (data.tabSwitchWarnings >= 3 && !autoSubmittedRef.current) {
               autoSubmittedRef.current = true;
-              submitExam();
+              submitExamRef.current?.();
             }
           })
           .catch(() => {});
@@ -218,7 +243,7 @@ export default function ExamInterface() {
       window.removeEventListener('pagehide', submitOnLeave);
       submitOnLeave();
     };
-  }, [attemptId, submitExam]);
+  }, [attemptId, buildAnswersPayloadWithCurrentTime]);
 
   // Persist backup to localStorage and keep ref synced
   useEffect(() => {
@@ -230,6 +255,7 @@ export default function ExamInterface() {
 
   const questions = test?.questions || [];
   const currentQuestion = questions[currentIndex];
+  currentQuestionIdRef.current = currentQuestion ? String(currentQuestion._id) : null;
 
   const subjects = useMemo(() => {
     const seen = [];
