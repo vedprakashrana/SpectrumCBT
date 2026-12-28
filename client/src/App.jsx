@@ -15,6 +15,7 @@ import StudentTests from './pages/StudentTests';
 import StudentResultsList from './pages/StudentResultsList';
 import StudentResult from './pages/StudentResult';
 import ExamInterface from './pages/ExamInterface';
+import ExamInstructions from './pages/ExamInstructions';
 
 function RootRedirect() {
   const { user, loading } = useAuth();
@@ -66,6 +67,7 @@ export default function App() {
             <Route path="/student/tests" element={<StudentTests />} />
             <Route path="/student/results" element={<StudentResultsList />} />
             <Route path="/student/results/:attemptId" element={<StudentResult />} />
+            <Route path="/exam/:testId/instructions" element={<ExamInstructions />} />
             <Route path="/exam/:testId" element={<ExamInterface />} />
           </Route>
 

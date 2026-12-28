@@ -225,7 +225,7 @@ export default function StudentDashboard() {
                       </span>
                     ) : (
                       <Link
-                        to={`/exam/${t._id}`}
+                        to={`/exam/${t._id}/instructions`}
                         className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
                       >
                         <Play className="h-3.5 w-3.5" />

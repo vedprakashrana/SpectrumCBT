@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Clock,
   AlertTriangle,
@@ -41,6 +41,8 @@ const PALETTE_STYLES = {
 export default function ExamInterface() {
   const { testId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const preloadedStartData = location.state?.startData || null;
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -62,61 +64,68 @@ export default function ExamInterface() {
   const currentQuestionIdRef = useRef(null);
   const submitExamRef = useRef(null);
 
-  // Start or resume attempt
+  // Start attempt (or use preloadedStartData from ExamInstructions)
   useEffect(() => {
     let active = true;
-    apiRequest(`/student/tests/${testId}/start`, { method: 'POST' })
-      .then((data) => {
-        if (!active) return;
-        setTest(data.test);
-        setAttemptId(data.attempt._id);
-        setRemainingSeconds(data.remainingSeconds);
-        setTabWarnings(data.attempt.tabSwitchWarnings || 0);
+    const initFromData = (data) => {
+      if (!active) return;
+      setTest(data.test);
+      setAttemptId(data.attempt._id);
+      setRemainingSeconds(data.remainingSeconds);
+      setTabWarnings(data.attempt.tabSwitchWarnings || 0);
 
-        const initialMap = {};
-        for (const a of data.attempt.answers || []) {
-          initialMap[String(a.questionId)] = {
-            response: a.response ?? null,
-            status: a.status || 'not_visited',
-            timeSpentSeconds: a.timeSpentSeconds || 0,
-          };
+      const initialMap = {};
+      for (const a of data.attempt.answers || []) {
+        initialMap[String(a.questionId)] = {
+          response: a.response ?? null,
+          status: a.status || 'not_visited',
+          timeSpentSeconds: a.timeSpentSeconds || 0,
+        };
+      }
+
+      // Merge localStorage backup if present
+      const backupRaw = localStorage.getItem(`nta_exam_backup_${data.attempt._id}`);
+      if (backupRaw) {
+        try {
+          const backup = JSON.parse(backupRaw);
+          Object.keys(backup).forEach((qId) => {
+            if (initialMap[qId] && backup[qId]) {
+              initialMap[qId] = { ...initialMap[qId], ...backup[qId] };
+            }
+          });
+        } catch {
+          // ignore corrupted backup
         }
+      }
 
-        // Merge localStorage backup if present
-        const backupRaw = localStorage.getItem(`nta_exam_backup_${data.attempt._id}`);
-        if (backupRaw) {
-          try {
-            const backup = JSON.parse(backupRaw);
-            Object.keys(backup).forEach((qId) => {
-              if (initialMap[qId] && backup[qId]) {
-                initialMap[qId] = { ...initialMap[qId], ...backup[qId] };
-              }
-            });
-          } catch {
-            // ignore corrupted backup
-          }
-        }
+      // Mark first question as not_answered if still not_visited
+      const firstQ = data.test.questions[0];
+      if (firstQ && initialMap[firstQ._id]?.status === 'not_visited') {
+        initialMap[firstQ._id].status = 'not_answered';
+      }
 
-        // Mark first question as not_answered if still not_visited
-        const firstQ = data.test.questions[0];
-        if (firstQ && initialMap[firstQ._id]?.status === 'not_visited') {
-          initialMap[firstQ._id].status = 'not_answered';
-        }
+      setAnswersMap(initialMap);
+      questionStartRef.current = Date.now();
+    };
 
-        setAnswersMap(initialMap);
-        questionStartRef.current = Date.now();
-      })
-      .catch((err) => {
-        if (active) setError(err.message || 'Unable to start exam');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    if (preloadedStartData) {
+      initFromData(preloadedStartData);
+      setLoading(false);
+    } else {
+      apiRequest(`/student/tests/${testId}/start`, { method: 'POST' })
+        .then(initFromData)
+        .catch((err) => {
+          if (active) setError(err.message || 'Unable to start exam');
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }
 
     return () => {
       active = false;
     };
-  }, [testId]);
+  }, [testId, preloadedStartData]);
 
   const buildAnswersPayloadWithCurrentTime = useCallback(() => {
     const mapCopy = { ...answersMapRef.current };

@@ -256,6 +256,84 @@ router.get('/results', async (req, res) => {
 });
 
 /**
+ * GET /api/student/tests/:testId/instructions
+ * Returns test metadata, marking scheme, and subject breakdown without creating a TestAttempt.
+ */
+router.get('/tests/:testId/instructions', async (req, res) => {
+  try {
+    const now = new Date();
+    const test = await Test.findOne({
+      _id: req.params.testId,
+      status: 'published',
+    }).populate('questions', 'subject questionType marks negativeMarks questionTextHi');
+
+    if (!test) {
+      return res.status(404).json({ message: 'Published test not found' });
+    }
+
+    const existingAttempt = await TestAttempt.findOne({
+      testId: test._id,
+      studentId: req.user._id,
+    }).select('_id status score accuracy submittedAt');
+
+    const lifecycleStatus = classifyTestStatus(test, now);
+
+    const markingMap = new Map();
+    const subjectMap = new Map();
+    let hasHindi = false;
+
+    for (const q of test.questions || []) {
+      if (q.questionTextHi && String(q.questionTextHi).trim()) {
+        hasHindi = true;
+      }
+      const qType = q.questionType || 'MCQ_SINGLE';
+      const marks = q.marks ?? 4;
+      const neg = q.negativeMarks ?? 1;
+      const markKey = `${qType}:${marks}:${neg}`;
+      if (!markingMap.has(markKey)) {
+        markingMap.set(markKey, {
+          questionType: qType,
+          count: 0,
+          marks,
+          negativeMarks: neg,
+        });
+      }
+      markingMap.get(markKey).count += 1;
+
+      const subj = q.subject || 'General';
+      subjectMap.set(subj, (subjectMap.get(subj) || 0) + 1);
+    }
+
+    return res.json({
+      test: {
+        _id: test._id,
+        title: test.title,
+        exam: test.exam,
+        testType: test.testType,
+        year: test.year || null,
+        shift: test.shift || '',
+        durationMinutes: test.durationMinutes,
+        totalMarks: test.totalMarks,
+        questionCount: Array.isArray(test.questions) ? test.questions.length : 0,
+        startTime: test.startTime || null,
+        endTime: test.endTime || null,
+        lifecycleStatus,
+        hasHindi,
+        markingSummary: Array.from(markingMap.values()),
+        subjectSummary: Array.from(subjectMap.entries()).map(([subject, count]) => ({
+          subject,
+          count,
+        })),
+      },
+      alreadyAttempted: Boolean(existingAttempt),
+      existingAttempt: existingAttempt || null,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load test instructions', error: err.message });
+  }
+});
+
+/**
  * POST /api/student/tests/:testId/start
  */
 router.post('/tests/:testId/start', async (req, res) => {

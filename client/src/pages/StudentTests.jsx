@@ -246,7 +246,7 @@ export default function StudentTests() {
                     </button>
                   ) : (
                     <Link
-                      to={`/exam/${t._id}`}
+                      to={`/exam/${t._id}/instructions`}
                       className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 py-2.5 text-xs font-semibold text-white transition hover:bg-blue-700"
                     >
                       <Play className="h-4 w-4" />
