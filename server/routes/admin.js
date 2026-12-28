@@ -684,6 +684,51 @@ router.delete('/questions/:id', async (req, res) => {
 });
 
 /**
+ * POST /api/admin/questions/cleanup-to-live
+ * Keeps ONLY questions referenced by currently published/live test(s) and deletes all other questions.
+ */
+router.post('/questions/cleanup-to-live', async (_req, res) => {
+  try {
+    const liveTests = await Test.find({ status: 'published' }).sort({ createdAt: -1 });
+    if (!liveTests || liveTests.length === 0) {
+      return res.status(400).json({
+        message: 'No published/live test found. Cleanup aborted to prevent deleting all questions.',
+      });
+    }
+
+    const liveQuestionIds = [];
+    const seen = new Set();
+    for (const t of liveTests) {
+      for (const qId of t.questions || []) {
+        const str = String(qId);
+        if (!seen.has(str)) {
+          seen.add(str);
+          liveQuestionIds.push(qId);
+        }
+      }
+    }
+
+    if (liveQuestionIds.length === 0) {
+      return res.status(400).json({
+        message: 'Published test(s) have 0 questions. Cleanup aborted.',
+      });
+    }
+
+    const deleteResult = await Question.deleteMany({ _id: { $nin: liveQuestionIds } });
+    const keptCount = await Question.countDocuments();
+
+    return res.json({
+      keptCount,
+      deletedCount: deleteResult.deletedCount || 0,
+      liveTestTitle: liveTests.map((t) => t.title).join(', '),
+      liveTestCount: liveTests.length,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to clean up Question Bank', error: err.message });
+  }
+});
+
+/**
  * POST /api/admin/tests/from-bank
  * Creates a Test referencing existing Question IDs from the Question Bank (no duplication)
  */

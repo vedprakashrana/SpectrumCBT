@@ -95,6 +95,9 @@ export default function AdminQuestions() {
 
   // Create Test from Selected Modal
   const [createTestOpen, setCreateTestOpen] = useState(false);
+  const [cleanupModalOpen, setCleanupModalOpen] = useState(false);
+  const [cleaningUp, setCleaningUp] = useState(false);
+  const [cleanupBanner, setCleanupBanner] = useState('');
   const [testForm, setTestForm] = useState({
     title: '',
     exam: 'JEE_MAIN',
@@ -369,6 +372,25 @@ export default function AdminQuestions() {
     }
   };
 
+  const handleCleanupToLive = async () => {
+    setCleaningUp(true);
+    setError('');
+    setCleanupBanner('');
+    try {
+      const res = await apiRequest('/admin/questions/cleanup-to-live', { method: 'POST' });
+      setCleanupModalOpen(false);
+      setSelectedMap({});
+      setCleanupBanner(
+        `Cleanup complete: Kept ${res.keptCount} questions from "${res.liveTestTitle}", deleted ${res.deletedCount} old/unused questions.`
+      );
+      await fetchQuestions();
+    } catch (err) {
+      setError(err.message || 'Failed to clean up Question Bank');
+    } finally {
+      setCleaningUp(false);
+    }
+  };
+
   const openCreateTestModal = () => {
     const defaultExam =
       examFilter ||
@@ -569,6 +591,19 @@ export default function AdminQuestions() {
         </div>
       )}
 
+      {cleanupBanner && (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          <span>{cleanupBanner}</span>
+          <button
+            type="button"
+            onClick={() => setCleanupBanner('')}
+            className="text-emerald-700 hover:text-emerald-900"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {successBanner && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-3.5 text-sm text-emerald-900">
           <div className="flex items-center gap-2.5">
@@ -651,6 +686,16 @@ export default function AdminQuestions() {
                 List
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setCleanupModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+              title="Delete all questions except those in published live test(s)"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Keep Only Live Test Questions
+            </button>
 
             <button
               type="button"
@@ -945,6 +990,40 @@ export default function AdminQuestions() {
               >
                 Create Test with Selected
                 <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cleanup to Live Test Confirmation Modal */}
+      {cleanupModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-6 shadow-2xl">
+            <div className="mb-3 flex items-center gap-2.5 text-red-700">
+              <Trash2 className="h-5 w-5 shrink-0 text-red-600" />
+              <h2 className="text-lg font-bold">Keep Only Live Test Questions?</h2>
+            </div>
+            <p className="text-sm text-slate-700 leading-relaxed mb-5">
+              This will permanently delete all questions from previous, draft, archived, or deleted
+              tests and keep only the questions from the currently published live test.
+            </p>
+            <div className="flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={cleaningUp}
+                onClick={() => setCleanupModalOpen(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={cleaningUp}
+                onClick={handleCleanupToLive}
+                className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-red-700 disabled:opacity-60"
+              >
+                {cleaningUp ? 'Cleaning...' : 'Yes, Keep Only Live Questions'}
               </button>
             </div>
           </div>
