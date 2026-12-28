@@ -5,7 +5,7 @@ import DashboardLayout from '../components/DashboardLayout';
 import { ADMIN_NAV_ITEMS } from '../constants/adminNav';
 import { getStoredToken } from '../services/api';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { API_BASE_URL } from '../services/api';
 
 export default function AdminImportPdf() {
   const navigate = useNavigate();

@@ -13,7 +13,7 @@ import MathText from '../components/MathText';
 import ZoomableImage from '../components/ZoomableImage';
 import { apiRequest, getStoredToken } from '../services/api';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { API_BASE_URL } from '../services/api';
 
 function formatTimer(totalSec) {
   const s = Math.max(0, Math.floor(totalSec));
