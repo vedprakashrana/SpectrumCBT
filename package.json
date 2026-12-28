@@ -4,10 +4,10 @@
   "private": true,
   "description": "Spectrum CBT - Spectrum Career Institute, Giridih Test Portal",
   "scripts": {
-    "build": "npm --prefix client install && npm --prefix client run build && npm --prefix server install",
+    "build": "npm --prefix client install --no-package-lock --include=optional && npm --prefix client run build && npm --prefix server install",
     "start": "node server/server.js"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.19.0"
   }
 }
