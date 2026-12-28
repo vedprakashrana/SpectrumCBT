@@ -969,6 +969,27 @@ router.put('/tests/:id', async (req, res) => {
 });
 
 /**
+ * DELETE /api/admin/tests/:testId
+ * Permanently deletes a Test and all its TestAttempt records, keeping questions in the Question Bank.
+ */
+router.delete('/tests/:testId', async (req, res) => {
+  try {
+    const test = await Test.findByIdAndDelete(req.params.testId);
+    if (!test) {
+      return res.status(404).json({ message: 'Test not found' });
+    }
+    const deletedAttempts = await TestAttempt.deleteMany({ testId: test._id });
+    return res.json({
+      message: 'Test permanently deleted',
+      deletedTestId: test._id,
+      deletedAttemptsCount: deletedAttempts.deletedCount || 0,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to delete test', error: err.message });
+  }
+});
+
+/**
  * DELETE /api/admin/tests/:id
  */
 router.delete('/tests/:id', async (req, res) => {

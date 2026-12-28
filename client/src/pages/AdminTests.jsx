@@ -8,6 +8,7 @@ import {
   Trophy,
   FileSpreadsheet,
   X,
+  Trash2,
 } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
 import { ADMIN_NAV_ITEMS } from '../constants/adminNav';
@@ -25,6 +26,23 @@ export default function AdminTests() {
 
   const [resultsModal, setResultsModal] = useState(null);
   const [loadingResults, setLoadingResults] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const handlePermanentDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await apiRequest(`/admin/tests/${deleteTarget._id}`, { method: 'DELETE' });
+      setTests((prev) => prev.filter((t) => t._id !== deleteTarget._id));
+      setDeleteTarget(null);
+    } catch (err) {
+      setError(err.message || 'Failed to delete test');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const loadTests = async () => {
     setLoading(true);
@@ -257,6 +275,16 @@ export default function AdminTests() {
                           <Download className="h-3.5 w-3.5" />
                           CSV
                         </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(t)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                          title="Permanently Delete Test"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -266,6 +294,40 @@ export default function AdminTests() {
           </table>
         </div>
       </div>
+
+      {/* Permanent Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-6 shadow-2xl">
+            <div className="mb-3 flex items-center gap-2.5 text-red-700">
+              <Trash2 className="h-5 w-5 shrink-0 text-red-600" />
+              <h2 className="text-lg font-bold">Permanent Delete</h2>
+            </div>
+            <p className="text-sm text-slate-700 leading-relaxed mb-5">
+              Permanently delete <strong>{deleteTarget.title}</strong>? This will remove the test
+              and its student attempts for everyone and cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handlePermanentDelete}
+                className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-red-700 disabled:opacity-60"
+              >
+                {deleting ? 'Deleting...' : 'Yes, Delete Permanently'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Leaderboard Modal */}
       {resultsModal && (
