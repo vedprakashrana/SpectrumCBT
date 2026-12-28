@@ -503,14 +503,14 @@ export default function ExamInterface() {
 
   return (
     <div
-      className="min-h-screen flex flex-col overflow-x-hidden bg-slate-100 select-none"
+      className="h-dvh overflow-hidden flex flex-col bg-slate-50 select-none"
       onContextMenu={(e) => e.preventDefault()}
       onCopy={(e) => e.preventDefault()}
       onPaste={(e) => e.preventDefault()}
       onCut={(e) => e.preventDefault()}
     >
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-700 bg-slate-900 px-3 py-2.5 text-white shadow-sm sm:px-4 sm:py-3">
+      {/* Top Bar (Fixed) */}
+      <header className="shrink-0 z-30 border-b border-slate-700 bg-slate-900 px-3 py-2.5 text-white shadow-sm sm:px-4 sm:py-3">
         <div className="mx-auto max-w-7xl space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 flex-1">
@@ -633,10 +633,10 @@ export default function ExamInterface() {
       )}
 
       {/* Main Split Area */}
-      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-2.5 sm:p-4 lg:flex-row">
+      <div className="mx-auto flex w-full max-w-7xl flex-1 min-h-0 overflow-hidden flex-col gap-3 p-2.5 sm:gap-4 sm:p-4 lg:flex-row">
         {/* Left Question Area */}
-        <div className="flex min-w-0 flex-1 flex-col rounded-2xl border border-slate-200 bg-white shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-3.5">
+        <div className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-3.5">
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold text-slate-900">
                 Question No. {currentIndex + 1}
@@ -651,7 +651,7 @@ export default function ExamInterface() {
             </div>
           </div>
 
-          <div className="flex-1 min-w-0 p-4 space-y-5 sm:p-6 sm:space-y-6">
+          <div className="flex-1 min-w-0 min-h-0 overflow-y-auto p-4 space-y-5 sm:p-6 sm:space-y-6">
             <div className="min-w-0 overflow-x-auto text-[15px] leading-relaxed text-slate-900 space-y-3 sm:text-base">
               <MathText text={qText} />
               {currentQuestion.questionImageUrl && (
@@ -764,8 +764,8 @@ export default function ExamInterface() {
             )}
           </div>
 
-          {/* Bottom Action Bar */}
-          <div className="sticky bottom-0 z-20 flex flex-col gap-2.5 border-t border-slate-200 bg-slate-50/95 backdrop-blur-xs px-3.5 py-3 rounded-b-2xl sm:static sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-4">
+          {/* Bottom Action Bar (Fixed) */}
+          <div className="shrink-0 z-20 flex flex-col gap-2.5 border-t border-slate-200 bg-slate-50 px-3.5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-4">
             <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
               <button
                 type="button"
@@ -809,8 +809,8 @@ export default function ExamInterface() {
         </div>
 
         {/* Desktop Right Sidebar: NTA Question Palette */}
-        <aside className="hidden lg:flex w-80 shrink-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs flex-col gap-5">
-          <div>
+        <aside className="hidden lg:flex w-80 shrink-0 min-h-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-xs flex-col gap-4">
+          <div className="shrink-0">
             <h2 className="text-sm font-bold text-slate-900 mb-3">Question Palette</h2>
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="flex items-center gap-2">
@@ -847,11 +847,11 @@ export default function ExamInterface() {
             </div>
           </div>
 
-          <div className="border-t border-slate-100 pt-4">
-            <p className="mb-2.5 text-xs font-semibold uppercase text-slate-500">
+          <div className="flex-1 min-h-0 flex flex-col border-t border-slate-100 pt-4">
+            <p className="shrink-0 mb-2.5 text-xs font-semibold uppercase text-slate-500">
               All Questions ({questions.length})
             </p>
-            <div className="grid grid-cols-5 gap-2">
+            <div className="flex-1 min-h-0 overflow-y-auto pr-1 grid grid-cols-5 gap-2 content-start">
               {questions.map((q, idx) => {
                 const st = answersMap[String(q._id)]?.status || 'not_visited';
                 const isCurrent = idx === currentIndex;
