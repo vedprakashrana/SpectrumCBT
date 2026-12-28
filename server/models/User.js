@@ -31,6 +31,18 @@ const userSchema = new mongoose.Schema(
       enum: ['JEE_MAIN', 'JEE_ADVANCED', 'NEET'],
       default: 'JEE_MAIN',
     },
+    isVerified: {
+      type: Boolean,
+      default: true,
+    },
+    otpCode: {
+      type: String,
+      default: undefined,
+    },
+    otpExpiresAt: {
+      type: Date,
+      default: undefined,
+    },
     createdAt: {
       type: Date,
       default: Date.now,
@@ -40,6 +52,8 @@ const userSchema = new mongoose.Schema(
     toJSON: {
       transform(_doc, ret) {
         delete ret.passwordHash;
+        delete ret.otpCode;
+        delete ret.otpExpiresAt;
         delete ret.__v;
         return ret;
       },
