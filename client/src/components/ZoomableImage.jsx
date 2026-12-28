@@ -1,10 +1,27 @@
 import { useState } from 'react';
 import { X, ZoomIn } from 'lucide-react';
+import { API_BASE_URL } from '../services/api';
+
+function resolveImageSrc(src) {
+  if (!src) return '';
+  if (src.startsWith('http://') || src.startsWith('https://') || src.startsWith('data:')) {
+    return src;
+  }
+  if (src.startsWith('/') && API_BASE_URL.startsWith('http')) {
+    try {
+      return `${new URL(API_BASE_URL).origin}${src}`;
+    } catch {
+      return src;
+    }
+  }
+  return src;
+}
 
 export default function ZoomableImage({ src, alt = 'Diagram', className = 'max-h-60' }) {
   const [open, setOpen] = useState(false);
 
   if (!src) return null;
+  const resolvedSrc = resolveImageSrc(src);
 
   return (
     <>
@@ -17,7 +34,7 @@ export default function ZoomableImage({ src, alt = 'Diagram', className = 'max-h
         className="group relative inline-block overflow-hidden rounded-xl border border-slate-200 bg-white p-1 text-left transition hover:border-cyan-400"
         title="Click to zoom"
       >
-        <img src={src} alt={alt} className={`${className} w-auto object-contain rounded-lg`} />
+        <img src={resolvedSrc} alt={alt} className={`${className} w-auto object-contain rounded-lg`} />
         <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-slate-900/75 px-2 py-0.5 text-[10px] font-semibold text-white opacity-0 transition group-hover:opacity-100">
           <ZoomIn className="h-3 w-3" /> Zoom
         </span>
@@ -41,7 +58,7 @@ export default function ZoomableImage({ src, alt = 'Diagram', className = 'max-h
               <X className="h-4 w-4" />
             </button>
             <img
-              src={src}
+              src={resolvedSrc}
               alt={alt}
               className="max-h-[84vh] w-auto max-w-full object-contain rounded-xl"
             />

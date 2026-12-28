@@ -7,6 +7,7 @@ const connectDB = require('./config/db');
 const authRoutes = require('./routes/auth');
 const adminRoutes = require('./routes/admin');
 const studentRoutes = require('./routes/student');
+const UploadedImage = require('./models/UploadedImage');
 const { protect, authorizeRoles } = require('./middleware/auth');
 
 const app = express();
@@ -20,6 +21,20 @@ app.use(
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+
+app.get('/uploads/questions/:filename', async (req, res) => {
+  try {
+    const img = await UploadedImage.findOne({ filename: req.params.filename });
+    if (!img) {
+      return res.status(404).json({ message: 'Image not found' });
+    }
+    res.set('Content-Type', img.mimeType || 'image/png');
+    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    return res.send(img.data);
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load image' });
+  }
+});
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'nta-prep-api', timestamp: new Date().toISOString() });

@@ -6,6 +6,7 @@ const User = require('../models/User');
 const Question = require('../models/Question');
 const Test = require('../models/Test');
 const TestAttempt = require('../models/TestAttempt');
+const UploadedImage = require('../models/UploadedImage');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const {
   generateQuestions,
@@ -40,7 +41,7 @@ const questionImageStorage = multer.diskStorage({
 });
 
 const uploadQuestionImage = multer({
-  storage: questionImageStorage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter(_req, file, cb) {
     const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
@@ -57,12 +58,35 @@ router.use(protect, authorizeRoles('admin'));
 /**
  * POST /api/admin/upload-image
  * Upload a single diagram/photo for a question, option, or solution.
+ * Persists to MongoDB (survives ephemeral container redeploys) and local disk.
  */
-router.post('/upload-image', uploadQuestionImage.single('image'), (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ message: 'Please attach an image file' });
+router.post('/upload-image', uploadQuestionImage.single('image'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ message: 'Please attach an image file' });
+    }
+    const ext = path.extname(req.file.originalname || '').toLowerCase();
+    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.png';
+    const filename = `q-${Date.now()}-${Math.round(Math.random() * 1e6)}${safeExt}`;
+
+    await UploadedImage.create({
+      filename,
+      mimeType: req.file.mimetype || 'image/png',
+      data: req.file.buffer,
+    });
+
+    // Also write to local disk as cache
+    try {
+      fs.mkdirSync(QUESTION_UPLOAD_DIR, { recursive: true });
+      fs.writeFileSync(path.join(QUESTION_UPLOAD_DIR, filename), req.file.buffer);
+    } catch {
+      // Non-fatal if disk is read-only
+    }
+
+    return res.status(201).json({ imageUrl: `/uploads/questions/${filename}` });
+  } catch (err) {
+    return res.status(500).json({ message: err.message || 'Failed to upload image' });
   }
-  return res.status(201).json({ imageUrl: `/uploads/questions/${req.file.filename}` });
 });
 
 /**
