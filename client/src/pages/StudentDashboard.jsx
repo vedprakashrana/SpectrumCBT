@@ -224,13 +224,39 @@ export default function StudentDashboard() {
                         Starts {new Date(t.startTime).toLocaleString()}
                       </span>
                     ) : (
-                      <Link
-                        to={`/exam/${t._id}/instructions`}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
-                      >
-                        <Play className="h-3.5 w-3.5" />
-                        Start Test
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {t.latestAttempt?.status === 'submitted' ? (
+                          <>
+                            <Link
+                              to={`/student/results/${t.latestAttempt._id}`}
+                              className="text-xs font-semibold text-emerald-700 hover:underline"
+                            >
+                              View Result ({t.latestAttempt.score}/{t.totalMarks})
+                            </Link>
+                            {t.canReattempt ? (
+                              <Link
+                                to={`/exam/${t._id}/instructions`}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
+                              >
+                                <Play className="h-3.5 w-3.5" />
+                                Reattempt (Practice)
+                              </Link>
+                            ) : t.nextReattemptAt ? (
+                              <span className="text-xs font-medium text-slate-500">
+                                Reattempt after {new Date(t.nextReattemptAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                            ) : null}
+                          </>
+                        ) : (
+                          <Link
+                            to={`/exam/${t._id}/instructions`}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
+                          >
+                            <Play className="h-3.5 w-3.5" />
+                            Start Test
+                          </Link>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>

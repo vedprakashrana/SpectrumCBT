@@ -85,6 +85,15 @@ const testAttemptSchema = new mongoose.Schema(
       enum: ['MANUAL', 'TIME_UP', 'TAB_SWITCH_VIOLATION'],
       default: 'MANUAL',
     },
+    attemptNumber: {
+      type: Number,
+      default: 1,
+      min: 1,
+    },
+    isOfficialAttempt: {
+      type: Boolean,
+      default: true,
+    },
     startedAt: {
       type: Date,
       default: Date.now,

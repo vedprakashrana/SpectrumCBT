@@ -1002,7 +1002,11 @@ router.get('/tests/:testId/results', async (req, res) => {
       return res.status(404).json({ message: 'Test not found' });
     }
 
-    const attempts = await TestAttempt.find({ testId: test._id })
+    const attempts = await TestAttempt.find({
+      testId: test._id,
+      status: 'submitted',
+      $or: [{ isOfficialAttempt: true }, { isOfficialAttempt: { $exists: false } }],
+    })
       .sort({ score: -1, accuracy: -1, submittedAt: 1 })
       .populate('studentId', 'name email targetExam');
 

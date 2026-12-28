@@ -6,6 +6,16 @@ import { STUDENT_NAV_ITEMS } from '../constants/studentNav';
 import { apiRequest } from '../services/api';
 import { getExamBadgeClass, getExamLabel } from '../utils/examBadge';
 
+function formatCooldown(nextReattemptAt) {
+  if (!nextReattemptAt) return '';
+  const diffMs = new Date(nextReattemptAt).getTime() - Date.now();
+  if (diffMs <= 0) return '0m';
+  const totalMins = Math.ceil(diffMs / 60000);
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+}
+
 export default function StudentTests() {
   const [tests, setTests] = useState([]);
   const [category, setCategory] = useState('all');
@@ -229,13 +239,29 @@ export default function StudentTests() {
                       Starts on {t.startTime ? new Date(t.startTime).toLocaleDateString() : 'Schedule'}
                     </button>
                   ) : isAttempted ? (
-                    <Link
-                      to={`/student/results/${latest._id}`}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
-                    >
-                      <BarChart2 className="h-4 w-4" />
-                      View Result ({latest.score}/{t.totalMarks})
-                    </Link>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <Link
+                        to={`/student/results/${latest._id}`}
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                      >
+                        <BarChart2 className="h-4 w-4 shrink-0" />
+                        <span>View Result ({latest.score}/{t.totalMarks})</span>
+                      </Link>
+                      {t.canReattempt ? (
+                        <Link
+                          to={`/exam/${t._id}/instructions`}
+                          className="flex items-center justify-center gap-1 rounded-lg border border-blue-200 bg-white px-3 py-2.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-50"
+                        >
+                          <Play className="h-3.5 w-3.5 shrink-0" />
+                          <span>Reattempt (Practice)</span>
+                        </Link>
+                      ) : t.nextReattemptAt ? (
+                        <span className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-100 px-3 py-2.5 text-xs font-semibold text-slate-500">
+                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                          <span>Reattempt in {formatCooldown(t.nextReattemptAt)}</span>
+                        </span>
+                      ) : null}
+                    </div>
                   ) : isLocked ? (
                     <button
                       type="button"

@@ -28,6 +28,9 @@ export default function ExamInstructions() {
   const [error, setError] = useState('');
   const [test, setTest] = useState(null);
   const [alreadyAttempted, setAlreadyAttempted] = useState(false);
+  const [canReattempt, setCanReattempt] = useState(true);
+  const [nextReattemptAt, setNextReattemptAt] = useState(null);
+  const [nextAttemptNumber, setNextAttemptNumber] = useState(1);
   const [existingAttempt, setExistingAttempt] = useState(null);
   const [agreed, setAgreed] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -39,6 +42,9 @@ export default function ExamInstructions() {
         if (!active) return;
         setTest(data.test);
         setAlreadyAttempted(Boolean(data.alreadyAttempted));
+        setCanReattempt(data.canReattempt !== false);
+        setNextReattemptAt(data.nextReattemptAt || null);
+        setNextAttemptNumber(data.nextAttemptNumber || 1);
         setExistingAttempt(data.existingAttempt || null);
       })
       .catch((err) => {
@@ -144,7 +150,9 @@ export default function ExamInstructions() {
             <div className="flex items-center gap-2.5">
               <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
               <span>
-                You have already started or submitted this test. Re-attempting or resuming is not allowed.
+                {nextReattemptAt
+                  ? `Reattempt cooldown active. You can take a practice reattempt after ${new Date(nextReattemptAt).toLocaleString()}.`
+                  : 'You have an active or abandoned attempt. Resuming mid-test is not allowed.'}
               </span>
             </div>
             {existingAttempt?.status === 'submitted' && (
@@ -155,6 +163,18 @@ export default function ExamInstructions() {
                 View Result ({existingAttempt.score}/{test.totalMarks})
               </Link>
             )}
+          </div>
+        )}
+
+        {!alreadyAttempted && canReattempt && nextAttemptNumber > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
+            <div className="flex items-center gap-2.5">
+              <BookOpen className="h-5 w-5 shrink-0 text-blue-600" />
+              <span>
+                <strong>Practice Reattempt (Attempt #{nextAttemptNumber})</strong> — your 1st attempt
+                score remains your official leaderboard rank.
+              </span>
+            </div>
           </div>
         )}
 

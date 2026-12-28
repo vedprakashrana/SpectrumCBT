@@ -8,6 +8,40 @@ const router = express.Router();
 
 router.use(protect, authorizeRoles('student', 'admin'));
 
+const REATTEMPT_COOLDOWN_MS = 5 * 60 * 60 * 1000; // 5 hours
+
+function getReattemptState(attemptsForTest, nowMs = Date.now()) {
+  if (!Array.isArray(attemptsForTest) || attemptsForTest.length === 0) {
+    return {
+      latest: null,
+      attemptCount: 0,
+      canReattempt: true,
+      nextReattemptAt: null,
+      inProgressLocked: false,
+    };
+  }
+  const latest = attemptsForTest[0];
+  if (latest.status === 'in_progress') {
+    return {
+      latest,
+      attemptCount: attemptsForTest.length,
+      canReattempt: false,
+      nextReattemptAt: null,
+      inProgressLocked: true,
+    };
+  }
+  const submittedTime = new Date(latest.submittedAt || latest.updatedAt || latest.createdAt).getTime();
+  const nextReattemptMs = submittedTime + REATTEMPT_COOLDOWN_MS;
+  const canReattempt = nowMs >= nextReattemptMs;
+  return {
+    latest,
+    attemptCount: attemptsForTest.length,
+    canReattempt,
+    nextReattemptAt: canReattempt ? null : new Date(nextReattemptMs).toISOString(),
+    inProgressLocked: false,
+  };
+}
+
 function computeRemainingSeconds(test, attempt) {
   const durationSec = (test.durationMinutes || 60) * 60;
   const elapsedSec = Math.floor((Date.now() - new Date(attempt.startedAt).getTime()) / 1000);
@@ -203,16 +237,19 @@ router.get('/tests', async (req, res) => {
       }
     }
 
-    const attemptByTest = new Map();
+    const attemptsByTest = new Map();
     for (const att of attempts) {
       const tid = String(att.testId?._id || att.testId);
-      if (!attemptByTest.has(tid)) {
-        attemptByTest.set(tid, att);
-      }
+      if (!attemptsByTest.has(tid)) attemptsByTest.set(tid, []);
+      attemptsByTest.get(tid).push(att);
     }
 
     const enrichedTests = tests.map((t) => {
-      const latest = attemptByTest.get(String(t._id));
+      const testAttempts = attemptsByTest.get(String(t._id)) || [];
+      const { latest, attemptCount, canReattempt, nextReattemptAt } = getReattemptState(
+        testAttempts,
+        now.getTime()
+      );
       const lifecycleStatus = classifyTestStatus(t, now);
       return {
         _id: t._id,
@@ -228,12 +265,17 @@ router.get('/tests', async (req, res) => {
         endTime: t.endTime || null,
         isUpcoming: lifecycleStatus === 'upcoming',
         lifecycleStatus,
+        attemptCount,
+        canReattempt,
+        nextReattemptAt,
         latestAttempt: latest
           ? {
               _id: latest._id,
               status: latest.status,
               score: latest.score,
               accuracy: latest.accuracy,
+              attemptNumber: latest.attemptNumber || 1,
+              isOfficialAttempt: latest.isOfficialAttempt !== false,
               startedAt: latest.startedAt,
               submittedAt: latest.submittedAt,
             }
@@ -287,10 +329,15 @@ router.get('/tests/:testId/instructions', async (req, res) => {
       return res.status(404).json({ message: 'Published test not found' });
     }
 
-    const existingAttempt = await TestAttempt.findOne({
+    const existingAttempts = await TestAttempt.find({
       testId: test._id,
       studentId: req.user._id,
-    }).select('_id status score accuracy submittedAt');
+    })
+      .sort({ createdAt: -1 })
+      .select('_id status score accuracy submittedAt updatedAt createdAt attemptNumber');
+
+    const { latest, attemptCount, canReattempt, nextReattemptAt, inProgressLocked } =
+      getReattemptState(existingAttempts, now.getTime());
 
     const lifecycleStatus = classifyTestStatus(test, now);
 
@@ -341,8 +388,12 @@ router.get('/tests/:testId/instructions', async (req, res) => {
           count,
         })),
       },
-      alreadyAttempted: Boolean(existingAttempt),
-      existingAttempt: existingAttempt || null,
+      alreadyAttempted: attemptCount > 0 && !canReattempt,
+      canReattempt,
+      nextReattemptAt,
+      inProgressLocked,
+      nextAttemptNumber: attemptCount + 1,
+      existingAttempt: latest || null,
     });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to load test instructions', error: err.message });
@@ -371,22 +422,38 @@ router.post('/tests/:testId/start', async (req, res) => {
       return res.status(403).json({ message: 'This test window has ended' });
     }
 
-    const existingAttempt = await TestAttempt.findOne({
+    const previousAttempts = await TestAttempt.find({
       testId: test._id,
       studentId: req.user._id,
-    });
+    }).sort({ createdAt: -1 });
 
-    if (existingAttempt) {
+    const { attemptCount, canReattempt, nextReattemptAt, inProgressLocked } = getReattemptState(
+      previousAttempts,
+      now.getTime()
+    );
+
+    if (inProgressLocked) {
       return res.status(403).json({
-        message:
-          'You have already started or submitted this test. Re-attempting or resuming is not allowed.',
+        message: 'You have an active or abandoned attempt. Resuming mid-test is not allowed.',
       });
     }
+
+    if (attemptCount > 0 && !canReattempt) {
+      return res.status(403).json({
+        nextReattemptAt,
+        message: 'Reattempt is locked for 5 hours after your previous submission.',
+      });
+    }
+
+    const attemptNumber = attemptCount + 1;
+    const isOfficialAttempt = attemptNumber === 1;
 
     const attempt = await TestAttempt.create({
       testId: test._id,
       studentId: req.user._id,
       status: 'in_progress',
+      attemptNumber,
+      isOfficialAttempt,
       answers: test.questions.map((q) => ({
         questionId: q._id,
         response: null,
@@ -559,6 +626,7 @@ router.get('/attempts/:attemptId/result', async (req, res) => {
     const leaderboard = await TestAttempt.find({
       testId: test._id,
       status: 'submitted',
+      $or: [{ isOfficialAttempt: true }, { isOfficialAttempt: { $exists: false } }],
     })
       .sort({ score: -1, accuracy: -1, submittedAt: 1 })
       .limit(20)
