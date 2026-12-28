@@ -71,6 +71,20 @@ const testAttemptSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    tabSwitchCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    autoSubmitted: {
+      type: Boolean,
+      default: false,
+    },
+    submissionReason: {
+      type: String,
+      enum: ['MANUAL', 'TIME_UP', 'TAB_SWITCH_VIOLATION'],
+      default: 'MANUAL',
+    },
     startedAt: {
       type: Date,
       default: Date.now,

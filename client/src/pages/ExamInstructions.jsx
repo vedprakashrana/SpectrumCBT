@@ -58,6 +58,9 @@ export default function ExamInstructions() {
     setError('');
     setStarting(true);
     try {
+      if (typeof document !== 'undefined' && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
       const startData = await apiRequest(`/student/tests/${testId}/start`, {
         method: 'POST',
       });
@@ -269,6 +272,10 @@ export default function ExamInstructions() {
               <li>
                 Questions marked as <strong>Answered &amp; Marked for Review</strong> will be
                 considered for evaluation unless cleared before submission.
+              </li>
+              <li>
+                <strong>Anti-Cheating Rule:</strong> 1st tab/window/app switch triggers a final
+                warning. <strong>2nd switch auto-submits the test immediately.</strong>
               </li>
               {test.hasHindi && (
                 <li>

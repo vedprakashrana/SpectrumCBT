@@ -85,7 +85,7 @@ function evaluateResponse(question, response) {
   return { attempted: true, isCorrect: false, delta: -neg, negativeLost: neg };
 }
 
-async function finalizeAttemptSubmission(attempt, test, incomingAnswers = null) {
+async function finalizeAttemptSubmission(attempt, test, incomingAnswers = null, meta = {}) {
   if (attempt.status === 'submitted') return attempt;
 
   if (Array.isArray(incomingAnswers)) {
@@ -148,9 +148,25 @@ async function finalizeAttemptSubmission(attempt, test, incomingAnswers = null) 
   const accuracy =
     attemptedCount > 0 ? Math.round((correctCount / attemptedCount) * 100) : 0;
 
+  const resolvedAutoSubmitted = Boolean(meta.autoSubmitted);
+  const resolvedReason = ['MANUAL', 'TIME_UP', 'TAB_SWITCH_VIOLATION'].includes(meta.reason)
+    ? meta.reason
+    : resolvedAutoSubmitted
+      ? 'TIME_UP'
+      : 'MANUAL';
+  const finalTabCount = Math.max(
+    Number(meta.tabSwitchCount) || 0,
+    attempt.tabSwitchWarnings || 0,
+    attempt.tabSwitchCount || 0
+  );
+
   attempt.score = totalScore;
   attempt.accuracy = accuracy;
   attempt.subjectBreakdown = subjectBreakdown;
+  attempt.autoSubmitted = resolvedAutoSubmitted;
+  attempt.submissionReason = resolvedReason;
+  attempt.tabSwitchCount = finalTabCount;
+  attempt.tabSwitchWarnings = finalTabCount;
   attempt.status = 'submitted';
   attempt.submittedAt = new Date();
   await attempt.save();
@@ -453,13 +469,16 @@ router.post('/attempts/:attemptId/warning', async (req, res) => {
   try {
     const attempt = await TestAttempt.findOneAndUpdate(
       { _id: req.params.attemptId, studentId: req.user._id, status: 'in_progress' },
-      { $inc: { tabSwitchWarnings: 1 } },
+      { $inc: { tabSwitchWarnings: 1, tabSwitchCount: 1 } },
       { new: true }
     );
     if (!attempt) {
       return res.status(404).json({ message: 'Active attempt not found' });
     }
-    return res.json({ tabSwitchWarnings: attempt.tabSwitchWarnings });
+    return res.json({
+      tabSwitchWarnings: attempt.tabSwitchWarnings,
+      tabSwitchCount: attempt.tabSwitchCount,
+    });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to log warning', error: err.message });
   }
@@ -487,7 +506,11 @@ router.post('/attempts/:attemptId/submit', async (req, res) => {
       return res.status(404).json({ message: 'Test not found' });
     }
 
-    await finalizeAttemptSubmission(attempt, test, req.body?.answers);
+    await finalizeAttemptSubmission(attempt, test, req.body?.answers, {
+      autoSubmitted: Boolean(req.body?.autoSubmitted),
+      reason: req.body?.reason,
+      tabSwitchCount: req.body?.tabSwitchCount,
+    });
 
     return res.json({ attempt });
   } catch (err) {

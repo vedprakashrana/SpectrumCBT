@@ -312,6 +312,11 @@ export default function AdminTests() {
                       <td className="px-4 py-2.5">
                         <p className="font-medium text-slate-900">{r.studentId?.name || 'Unknown'}</p>
                         <p className="text-xs text-slate-500">{r.studentId?.email}</p>
+                        {r.submissionReason === 'TAB_SWITCH_VIOLATION' && (
+                          <span className="mt-1 inline-block rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700 ring-1 ring-inset ring-red-200">
+                            Auto-Submitted (Tab Switch)
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-2.5 font-semibold text-blue-700">{r.score}</td>
                       <td className="px-4 py-2.5 text-slate-600">{r.accuracy}%</td>

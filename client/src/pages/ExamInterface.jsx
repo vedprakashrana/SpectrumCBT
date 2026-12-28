@@ -53,8 +53,8 @@ export default function ExamInterface() {
   const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const [lang, setLang] = useState('en');
   const [remainingSeconds, setRemainingSeconds] = useState(0);
-  const [tabWarnings, setTabWarnings] = useState(0);
-  const [showWarningBanner, setShowWarningBanner] = useState(false);
+  const [violationCount, setViolationCount] = useState(0);
+  const [showStrike1Modal, setShowStrike1Modal] = useState(false);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -63,6 +63,8 @@ export default function ExamInterface() {
   const answersMapRef = useRef({});
   const currentQuestionIdRef = useRef(null);
   const submitExamRef = useRef(null);
+  const violationCountRef = useRef(0);
+  const lastViolationAtRef = useRef(0);
 
   // Start attempt (or use preloadedStartData from ExamInstructions)
   useEffect(() => {
@@ -72,7 +74,9 @@ export default function ExamInterface() {
       setTest(data.test);
       setAttemptId(data.attempt._id);
       setRemainingSeconds(data.remainingSeconds);
-      setTabWarnings(data.attempt.tabSwitchWarnings || 0);
+      const initialViolations = data.attempt.tabSwitchCount || data.attempt.tabSwitchWarnings || 0;
+      setViolationCount(initialViolations);
+      violationCountRef.current = initialViolations;
 
       const initialMap = {};
       for (const a of data.attempt.answers || []) {
@@ -158,25 +162,39 @@ export default function ExamInterface() {
     }));
   }, []);
 
-  const submitExam = useCallback(async () => {
-    if (!attemptId || submitting) return;
-    setSubmitting(true);
-    try {
-      const answersPayload = buildAnswersPayloadWithCurrentTime();
+  const submitExam = useCallback(
+    async ({ autoSubmitted = false, reason = 'MANUAL', tabSwitchCount = null } = {}) => {
+      if (!attemptId || (submitting && !autoSubmitted)) return;
+      if (autoSubmitted) autoSubmittedRef.current = true;
+      setSubmitting(true);
+      try {
+        const answersPayload = buildAnswersPayloadWithCurrentTime();
+        const finalViolations =
+          tabSwitchCount !== null ? tabSwitchCount : violationCountRef.current;
 
-      await apiRequest(`/student/attempts/${attemptId}/submit`, {
-        method: 'POST',
-        body: JSON.stringify({ answers: answersPayload }),
-      });
+        await apiRequest(`/student/attempts/${attemptId}/submit`, {
+          method: 'POST',
+          body: JSON.stringify({
+            answers: answersPayload,
+            autoSubmitted,
+            reason,
+            tabSwitchCount: finalViolations,
+          }),
+        });
 
-      autoSubmittedRef.current = true;
-      localStorage.removeItem(`nta_exam_backup_${attemptId}`);
-      navigate(`/student/results/${attemptId}`, { replace: true });
-    } catch (err) {
-      setError(err.message || 'Failed to submit exam');
-      setSubmitting(false);
-    }
-  }, [attemptId, buildAnswersPayloadWithCurrentTime, navigate, submitting]);
+        autoSubmittedRef.current = true;
+        localStorage.removeItem(`nta_exam_backup_${attemptId}`);
+        if (document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+        navigate(`/student/results/${attemptId}`, { replace: true });
+      } catch (err) {
+        setError(err.message || 'Failed to submit exam');
+        setSubmitting(false);
+      }
+    },
+    [attemptId, buildAnswersPayloadWithCurrentTime, navigate, submitting]
+  );
 
   submitExamRef.current = submitExam;
 
@@ -189,7 +207,7 @@ export default function ExamInterface() {
           clearInterval(interval);
           if (!autoSubmittedRef.current) {
             autoSubmittedRef.current = true;
-            submitExamRef.current?.();
+            submitExamRef.current?.({ autoSubmitted: true, reason: 'TIME_UP' });
           }
           return 0;
         }
@@ -199,7 +217,7 @@ export default function ExamInterface() {
     return () => clearInterval(interval);
   }, [attemptId, loading]);
 
-  // Tab switch detection + auto-submit ONLY on 3rd warning, pagehide, or actual unmount
+  // Strict 2-Strike Tab / Window Switch Protection (Desktop + Mobile)
   useEffect(() => {
     if (!attemptId) return undefined;
 
@@ -215,24 +233,49 @@ export default function ExamInterface() {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ answers: answersPayload }),
+        body: JSON.stringify({
+          answers: answersPayload,
+          autoSubmitted: true,
+          reason: 'TAB_SWITCH_VIOLATION',
+          tabSwitchCount: Math.max(violationCountRef.current, 1),
+        }),
         keepalive: true,
       }).catch(() => {});
     };
 
-    const handleVisibility = () => {
-      if (document.hidden && !autoSubmittedRef.current) {
-        setShowWarningBanner(true);
-        apiRequest(`/student/attempts/${attemptId}/warning`, { method: 'POST' })
-          .then((data) => {
-            setTabWarnings(data.tabSwitchWarnings);
-            if (data.tabSwitchWarnings >= 3 && !autoSubmittedRef.current) {
-              autoSubmittedRef.current = true;
-              submitExamRef.current?.();
-            }
-          })
-          .catch(() => {});
+    const triggerViolation = () => {
+      if (autoSubmittedRef.current) return;
+      const now = Date.now();
+      // 1.5s debounce so blur + visibilitychange for one switch only counts once
+      if (now - lastViolationAtRef.current < 1500) return;
+      lastViolationAtRef.current = now;
+
+      const nextCount = violationCountRef.current + 1;
+      violationCountRef.current = nextCount;
+      setViolationCount(nextCount);
+
+      apiRequest(`/student/attempts/${attemptId}/warning`, { method: 'POST' }).catch(() => {});
+
+      if (nextCount === 1) {
+        setShowStrike1Modal(true);
+      } else if (nextCount >= 2) {
+        setShowStrike1Modal(false);
+        submitExamRef.current?.({
+          autoSubmitted: true,
+          reason: 'TAB_SWITCH_VIOLATION',
+          tabSwitchCount: nextCount,
+        });
       }
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        triggerViolation();
+      }
+    };
+
+    const handleWindowBlur = () => {
+      triggerViolation();
     };
 
     const handleBeforeUnload = (e) => {
@@ -243,11 +286,13 @@ export default function ExamInterface() {
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('blur', handleWindowBlur);
     window.addEventListener('beforeunload', handleBeforeUnload);
     window.addEventListener('pagehide', submitOnLeave);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('blur', handleWindowBlur);
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('pagehide', submitOnLeave);
       submitOnLeave();
@@ -481,6 +526,18 @@ export default function ExamInterface() {
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+              <span
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold sm:px-2.5 sm:text-xs ${
+                  violationCount >= 1
+                    ? 'bg-red-600 text-white ring-1 ring-red-400'
+                    : 'bg-slate-800 text-emerald-300 ring-1 ring-slate-700'
+                }`}
+                title="Anti-Cheat Tab/Window Switch Warnings"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>Warnings: {Math.min(violationCount, 1)}/1</span>
+              </span>
+
               <button
                 type="button"
                 onClick={() => setLang((prev) => (prev === 'en' ? 'hi' : 'en'))}
@@ -540,18 +597,38 @@ export default function ExamInterface() {
         </div>
       </header>
 
-      {/* Anti-Cheat Tab Switch Warning */}
-      {showWarningBanner && (
-        <div className="bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4" />
-            <span>
-              Warning: Tab switching is monitored during the NTA CBT exam. Warnings logged: {tabWarnings}
-            </span>
+      {/* Strike 1 Blocking Red Warning Modal */}
+      {showStrike1Modal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border-2 border-red-500 bg-white p-6 shadow-2xl">
+            <div className="mb-3 flex items-center gap-2.5 text-red-700">
+              <AlertTriangle className="h-6 w-6 shrink-0 text-red-600" />
+              <h2 className="text-lg font-extrabold">
+                ⚠️ Warning 1 of 1 — Do Not Leave the Exam!
+              </h2>
+            </div>
+            <p className="text-sm text-slate-700 leading-relaxed mb-5">
+              Tab or window switching is strictly prohibited. If you switch tabs, minimize the
+              browser, or switch apps again, your exam will be{' '}
+              <strong className="text-red-700">automatically submitted immediately</strong>.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setShowStrike1Modal(false);
+                if (
+                  typeof document !== 'undefined' &&
+                  !document.fullscreenElement &&
+                  document.documentElement.requestFullscreen
+                ) {
+                  document.documentElement.requestFullscreen().catch(() => {});
+                }
+              }}
+              className="w-full rounded-xl bg-red-600 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-red-700"
+            >
+              I Understand, Return to Exam
+            </button>
           </div>
-          <button type="button" onClick={() => setShowWarningBanner(false)}>
-            <X className="h-4 w-4" />
-          </button>
         </div>
       )}
 
