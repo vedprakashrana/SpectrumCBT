@@ -1,0 +1,21 @@
+{
+  "name": "nta-prep-server",
+  "version": "1.0.0",
+  "description": "Backend API for AI-powered NTA-style Testing & Study Platform (JEE Main, JEE Advanced, NEET)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "seed": "node seed.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.9.5",
+    "multer": "^2.5.0",
+    "pdf-parse": "^2.4.5"
+  }
+}

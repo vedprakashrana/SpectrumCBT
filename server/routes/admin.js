@@ -1,0 +1,1432 @@
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const multer = require('multer');
+const User = require('../models/User');
+const Question = require('../models/Question');
+const Test = require('../models/Test');
+const TestAttempt = require('../models/TestAttempt');
+const { protect, authorizeRoles } = require('../middleware/auth');
+const {
+  generateQuestions,
+  regenerateQuestion,
+  translateTestToHindi,
+} = require('../services/aiService');
+const {
+  extractTextFromPdf,
+  parseQuestionsLocally,
+} = require('../services/pdfParserService');
+const { classifyTestStatus } = require('../utils/testStatus');
+
+const router = express.Router();
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024 },
+});
+
+const QUESTION_UPLOAD_DIR = path.join(__dirname, '..', 'uploads', 'questions');
+fs.mkdirSync(QUESTION_UPLOAD_DIR, { recursive: true });
+
+const questionImageStorage = multer.diskStorage({
+  destination(_req, _file, cb) {
+    fs.mkdirSync(QUESTION_UPLOAD_DIR, { recursive: true });
+    cb(null, QUESTION_UPLOAD_DIR);
+  },
+  filename(_req, file, cb) {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.png';
+    cb(null, `q-${Date.now()}-${Math.round(Math.random() * 1e6)}${safeExt}`);
+  },
+});
+
+const uploadQuestionImage = multer({
+  storage: questionImageStorage,
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter(_req, file, cb) {
+    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (allowed.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only JPG, JPEG, PNG, and WEBP images (max 5 MB) are allowed'));
+    }
+  },
+});
+
+router.use(protect, authorizeRoles('admin'));
+
+/**
+ * POST /api/admin/upload-image
+ * Upload a single diagram/photo for a question, option, or solution.
+ */
+router.post('/upload-image', uploadQuestionImage.single('image'), (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ message: 'Please attach an image file' });
+  }
+  return res.status(201).json({ imageUrl: `/uploads/questions/${req.file.filename}` });
+});
+
+/**
+ * POST /api/admin/tests/import-pdf
+ * Extract questions from an uploaded PYQ / Question Paper PDF locally (zero AI API calls)
+ * and save them as a draft test for review & publishing.
+ */
+router.post('/tests/import-pdf', upload.single('pdf'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ message: 'Please upload a PDF file' });
+    }
+
+    const {
+      title,
+      exam = 'JEE_MAIN',
+      testType = 'PYQ',
+      subject = 'Physics',
+      chapter = 'PYQ / Imported Paper',
+      durationMinutes = 180,
+      year,
+      shift = '',
+    } = req.body;
+
+    const text = await extractTextFromPdf(req.file.buffer);
+    const parsedQuestions = parseQuestionsLocally({
+      text,
+      exam,
+      defaultSubject: subject,
+      defaultChapter: chapter,
+    });
+
+    if (!parsedQuestions.length) {
+      return res.status(422).json({
+        message:
+          'Could not detect numbered questions (e.g., 1., Q1., (A)-(D)) in this PDF. Ensure the PDF has selectable text rather than scanned images.',
+      });
+    }
+
+    const questionDocs = await Question.insertMany(
+      parsedQuestions.map((q) => ({
+        ...q,
+        createdBy: req.user._id,
+        isAiGenerated: false,
+      }))
+    );
+
+    const totalMarks = questionDocs.reduce((sum, q) => sum + (q.marks || 4), 0);
+    const baseName = req.file.originalname.replace(/\.pdf$/i, '');
+    const testTitle =
+      title && String(title).trim()
+        ? String(title).trim()
+        : `Spectrum ${exam.replace('_', ' ')} — ${baseName}`;
+
+    const test = await Test.create({
+      title: testTitle,
+      exam,
+      testType,
+      ...(year ? { year: Number(year) } : {}),
+      ...(shift ? { shift: String(shift).trim() } : {}),
+      durationMinutes: Math.max(Number(durationMinutes) || 180, 5),
+      totalMarks: Math.max(totalMarks, 1),
+      questions: questionDocs.map((q) => q._id),
+      status: 'draft',
+      showResultImmediately: true,
+      createdBy: req.user._id,
+    });
+
+    return res.status(201).json({
+      test,
+      questions: questionDocs,
+      extractedCount: questionDocs.length,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      message: err.message || 'Failed to parse PDF and create draft test',
+    });
+  }
+});
+
+/**
+ * GET /api/admin/students
+ * Returns all registered students with name, email, targetExam, and submitted attempt counts
+ */
+router.get('/students', async (_req, res) => {
+  try {
+    const [students, attemptCounts] = await Promise.all([
+      User.find({ role: 'student' })
+        .select('name email targetExam createdAt')
+        .sort({ createdAt: -1 })
+        .lean(),
+      TestAttempt.aggregate([
+        { $match: { status: 'submitted' } },
+        { $group: { _id: '$studentId', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const attemptMap = new Map(attemptCounts.map((a) => [String(a._id), a.count]));
+    const enriched = students.map((s) => ({
+      _id: s._id,
+      name: s.name,
+      email: s.email,
+      targetExam: s.targetExam || 'JEE_MAIN',
+      attemptCount: attemptMap.get(String(s._id)) || 0,
+      createdAt: s.createdAt,
+    }));
+
+    return res.json({ students: enriched });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load students', error: err.message });
+  }
+});
+
+/**
+ * GET /api/admin/dashboard-stats
+ */
+router.get('/dashboard-stats', async (_req, res) => {
+  try {
+    const now = new Date();
+    const [totalStudents, allTests, totalQuestions, totalAttempts, attemptCounts, recentAttempts] =
+      await Promise.all([
+        User.countDocuments({ role: 'student' }),
+        Test.find({ isCustomPractice: { $ne: true } }).sort({ createdAt: -1 }),
+        Question.countDocuments(),
+        TestAttempt.countDocuments({ status: 'submitted' }),
+        TestAttempt.aggregate([
+          { $match: { status: 'submitted' } },
+          { $group: { _id: '$testId', count: { $sum: 1 } } },
+        ]),
+        TestAttempt.find()
+          .sort({ createdAt: -1 })
+          .limit(10)
+          .populate('studentId', 'name email targetExam')
+          .populate('testId', 'title exam totalMarks'),
+      ]);
+
+    const attemptMap = new Map(attemptCounts.map((a) => [String(a._id), a.count]));
+
+    let liveTests = 0;
+    let upcomingTests = 0;
+    let draftTests = 0;
+    let completedTests = 0;
+
+    const tests = allTests.map((t) => {
+      const lifecycleStatus = classifyTestStatus(t, now);
+      if (lifecycleStatus === 'live') liveTests += 1;
+      else if (lifecycleStatus === 'upcoming') upcomingTests += 1;
+      else if (lifecycleStatus === 'draft') draftTests += 1;
+      else if (lifecycleStatus === 'completed') completedTests += 1;
+
+      return {
+        _id: t._id,
+        title: t.title,
+        exam: t.exam,
+        testType: t.testType,
+        year: t.year || null,
+        shift: t.shift || '',
+        durationMinutes: t.durationMinutes,
+        totalMarks: t.totalMarks,
+        questionCount: Array.isArray(t.questions) ? t.questions.length : 0,
+        status: t.status,
+        lifecycleStatus,
+        startTime: t.startTime || null,
+        endTime: t.endTime || null,
+        attemptCount: attemptMap.get(String(t._id)) || 0,
+        createdAt: t.createdAt,
+      };
+    });
+
+    return res.json({
+      stats: {
+        totalStudents,
+        totalTests: allTests.length,
+        publishedTests: liveTests + upcomingTests,
+        liveTests,
+        upcomingTests,
+        draftTests,
+        completedTests,
+        totalQuestions,
+        totalAttempts,
+      },
+      tests,
+      recentAttempts,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load dashboard stats', error: err.message });
+  }
+});
+
+function buildGenerationBatches({ exam, testType, subject, chapter, count, paperVariant }) {
+  if (testType === 'FULL_MOCK') {
+    if (exam === 'JEE_MAIN') {
+      return ['Physics', 'Chemistry', 'Mathematics'].flatMap((subj) => [
+        {
+          subject: subj,
+          chapter: `Full ${subj} Syllabus (Class 11 & 12 — Section A)`,
+          count: 15,
+          typeConstraint: 'MCQ_SINGLE only (4 options)',
+          negativeMarksOverride: 1,
+          label: `${subj} batch 1 of 2 (15 MCQs)`,
+        },
+        {
+          subject: subj,
+          chapter: `Full ${subj} Syllabus (Class 11 & 12 — Section A & B)`,
+          count: 10,
+          typeConstraint: '5 MCQ_SINGLE and 5 NUMERICAL questions',
+          negativeMarksOverride: 1,
+          label: `${subj} batch 2 of 2 (5 MCQs + 5 Numericals)`,
+        },
+      ]);
+    }
+
+    if (exam === 'NEET') {
+      const makeChunks = (subj, total, prefix) => {
+        const chunks = [];
+        const totalBatches = Math.ceil(total / 10);
+        let rem = total;
+        let idx = 1;
+        while (rem > 0) {
+          const size = Math.min(rem, 10);
+          chunks.push({
+            subject: subj,
+            chapter: `Full ${subj} Syllabus (Part ${idx}/${totalBatches})`,
+            count: size,
+            typeConstraint: 'MCQ_SINGLE only (4 options)',
+            negativeMarksOverride: 1,
+            label: `${prefix} batch ${idx} of ${totalBatches}`,
+          });
+          rem -= size;
+          idx += 1;
+        }
+        return chunks;
+      };
+
+      return [
+        ...makeChunks('Physics', 45, 'Physics'),
+        ...makeChunks('Chemistry', 45, 'Chemistry'),
+        ...makeChunks('Botany', 45, 'Botany'),
+        ...makeChunks('Zoology', 45, 'Zoology'),
+      ];
+    }
+
+    if (exam === 'JEE_ADVANCED') {
+      const paperLabel = paperVariant || 'Paper 1';
+      return ['Physics', 'Chemistry', 'Mathematics'].flatMap((subj) => [
+        {
+          subject: subj,
+          chapter: `Full ${subj} Syllabus (${paperLabel} — Part 1/2)`,
+          count: 9,
+          typeConstraint:
+            'Mix of MCQ_SINGLE (4 questions) and MCQ_MULTI (5 questions)',
+          negativeMarksOverride: null,
+          label: `${subj} batch 1 of 2 (${paperLabel})`,
+        },
+        {
+          subject: subj,
+          chapter: `Full ${subj} Syllabus (${paperLabel} — Part 2/2)`,
+          count: 9,
+          typeConstraint:
+            'Mix of MCQ_MULTI (1 question), NUMERICAL non-negative integers (4 questions), and Match-the-List formatted as MCQ_SINGLE (4 questions)',
+          negativeMarksOverride: null,
+          label: `${subj} batch 2 of 2 (${paperLabel})`,
+        },
+      ]);
+    }
+  }
+
+  const safeCount = Math.min(Math.max(Number(count) || 5, 1), 180);
+  const subjects = String(subject || 'Physics')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const subjectList = subjects.length ? subjects : ['Physics'];
+
+  const batches = [];
+  const basePerSubject = Math.floor(safeCount / subjectList.length);
+  let remainder = safeCount % subjectList.length;
+
+  for (const subj of subjectList) {
+    let subjCount = basePerSubject + (remainder > 0 ? 1 : 0);
+    if (remainder > 0) remainder -= 1;
+    if (subjCount <= 0) continue;
+
+    const totalChunks = Math.ceil(subjCount / 15);
+    let chunkIdx = 1;
+    while (subjCount > 0) {
+      const chunkSize = Math.min(subjCount, 15);
+      batches.push({
+        subject: subj,
+        chapter: chapter || 'Mixed Chapters',
+        count: chunkSize,
+        typeConstraint: '',
+        negativeMarksOverride: null,
+        label: `${subj} batch ${chunkIdx} of ${totalChunks}`,
+      });
+      subjCount -= chunkSize;
+      chunkIdx += 1;
+    }
+  }
+
+  return batches;
+}
+
+/**
+ * POST /api/admin/ai/generate-test
+ */
+router.post('/ai/generate-test', async (req, res) => {
+  const isStream = Boolean(req.body?.stream);
+  const writeStreamEvent = (obj) => {
+    if (isStream && !res.writableEnded) {
+      res.write(`${JSON.stringify(obj)}\n`);
+    }
+  };
+
+  try {
+    const {
+      title,
+      exam = 'JEE_MAIN',
+      testType = 'CHAPTER_TEST',
+      subject = 'Physics',
+      chapter = 'Mixed Chapters',
+      difficultyRatio = { easy: 30, medium: 50, hard: 20 },
+      count = 5,
+      durationMinutes = 60,
+      topicNotes = '',
+      paperVariant = 'Paper 1',
+    } = req.body;
+
+    const batches = buildGenerationBatches({
+      exam,
+      testType,
+      subject,
+      chapter,
+      count,
+      paperVariant,
+    });
+
+    if (isStream) {
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('X-Accel-Buffering', 'no');
+    }
+
+    const allGenerated = [];
+    for (let i = 0; i < batches.length; i += 1) {
+      const b = batches[i];
+      writeStreamEvent({
+        type: 'progress',
+        step: i + 1,
+        totalSteps: batches.length,
+        message: `Generating ${b.label} (${i + 1}/${batches.length})...`,
+      });
+
+      const batchQuestions = await generateQuestions({
+        exam,
+        subject: b.subject,
+        chapter: b.chapter,
+        difficultyRatio,
+        count: b.count,
+        topicNotes,
+        typeConstraint: b.typeConstraint,
+        negativeMarksOverride: b.negativeMarksOverride,
+      });
+
+      allGenerated.push(...batchQuestions);
+    }
+
+    if (!allGenerated.length) {
+      if (isStream) {
+        writeStreamEvent({ type: 'error', message: 'AI did not return any questions' });
+        return res.end();
+      }
+      return res.status(502).json({ message: 'AI did not return any questions' });
+    }
+
+    writeStreamEvent({
+      type: 'progress',
+      step: batches.length,
+      totalSteps: batches.length,
+      message: `Saving ${allGenerated.length} questions to MongoDB...`,
+    });
+
+    const questionDocs = await Question.insertMany(
+      allGenerated.map((q) => ({
+        ...q,
+        createdBy: req.user._id,
+        isAiGenerated: true,
+      }))
+    );
+
+    const totalMarks = questionDocs.reduce((sum, q) => sum + (q.marks || 4), 0);
+    const defaultTitle =
+      title && String(title).trim()
+        ? String(title).trim()
+        : testType === 'FULL_MOCK'
+          ? `Spectrum ${exam.replace('_', ' ')} Full Mock${exam === 'JEE_ADVANCED' ? ` (${paperVariant})` : ''} #1`
+          : `Spectrum ${exam.replace('_', ' ')} — ${subject}: ${chapter}`;
+
+    const test = await Test.create({
+      title: defaultTitle,
+      exam,
+      testType,
+      durationMinutes: Math.max(Number(durationMinutes) || 60, 1),
+      totalMarks: Math.max(totalMarks, 1),
+      questions: questionDocs.map((q) => q._id),
+      status: 'draft',
+      showResultImmediately: true,
+      createdBy: req.user._id,
+    });
+
+    if (isStream) {
+      writeStreamEvent({ type: 'done', test, questions: questionDocs });
+      return res.end();
+    }
+
+    return res.status(201).json({ test, questions: questionDocs });
+  } catch (err) {
+    if (isStream) {
+      writeStreamEvent({
+        type: 'error',
+        message: err.message || 'Failed to generate test with AI',
+      });
+      return res.end();
+    }
+    return res.status(err.status || 500).json({
+      message: err.message || 'Failed to generate test with AI',
+    });
+  }
+});
+
+/**
+ * POST /api/admin/ai/regenerate-question/:questionId
+ */
+router.post('/ai/regenerate-question/:questionId', async (req, res) => {
+  try {
+    const question = await Question.findById(req.params.questionId);
+    if (!question) {
+      return res.status(404).json({ message: 'Question not found' });
+    }
+
+    const { instruction = 'Make it harder with fresh numerical values' } = req.body;
+    const regenerated = await regenerateQuestion({ question, instruction });
+
+    question.subject = regenerated.subject;
+    question.chapter = regenerated.chapter;
+    question.conceptTag = regenerated.conceptTag;
+    question.difficulty = regenerated.difficulty;
+    question.questionType = regenerated.questionType;
+    question.questionText = regenerated.questionText;
+    question.options = regenerated.options;
+    question.correctAnswer = regenerated.correctAnswer;
+    question.solution = regenerated.solution;
+    question.marks = regenerated.marks;
+    question.negativeMarks = regenerated.negativeMarks;
+    question.isAiGenerated = true;
+
+    await question.save();
+    return res.json({ question });
+  } catch (err) {
+    return res.status(err.status || 500).json({
+      message: err.message || 'Failed to regenerate question',
+    });
+  }
+});
+
+/**
+ * POST /api/admin/ai/translate-test/:testId
+ */
+router.post('/ai/translate-test/:testId', async (req, res) => {
+  try {
+    const test = await Test.findById(req.params.testId).populate('questions');
+    if (!test) {
+      return res.status(404).json({ message: 'Test not found' });
+    }
+
+    const translations = await translateTestToHindi({ questions: test.questions });
+    const mapById = new Map(translations.map((t) => [String(t.id), t]));
+
+    let translatedCount = 0;
+    await Promise.all(
+      test.questions.map(async (q) => {
+        const tr = mapById.get(String(q._id));
+        if (tr) {
+          q.questionTextHi = tr.questionTextHi || '';
+          q.optionsHi = Array.isArray(tr.optionsHi) ? tr.optionsHi : [];
+          q.solutionHi = tr.solutionHi || '';
+          await q.save();
+          translatedCount += 1;
+        }
+      })
+    );
+
+    const updatedTest = await Test.findById(test._id).populate('questions');
+    return res.json({ test: updatedTest, translatedCount });
+  } catch (err) {
+    return res.status(err.status || 500).json({
+      message: err.message || 'Failed to translate test to Hindi',
+    });
+  }
+});
+
+/**
+ * GET /api/admin/questions
+ */
+router.get('/questions', async (req, res) => {
+  try {
+    const { exam, subject, difficulty, questionType, search } = req.query;
+    const filter = {};
+
+    if (exam) filter.exam = exam;
+    if (subject) filter.subject = new RegExp(`^${String(subject).trim()}$`, 'i');
+    if (difficulty) filter.difficulty = difficulty;
+    if (questionType) filter.questionType = questionType;
+    if (search && String(search).trim()) {
+      const regex = new RegExp(String(search).trim(), 'i');
+      filter.$or = [{ questionText: regex }, { chapter: regex }, { conceptTag: regex }];
+    }
+
+    const questions = await Question.find(filter).sort({ createdAt: -1 }).limit(200);
+    return res.json({ questions });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to fetch questions', error: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/questions
+ */
+router.post('/questions', async (req, res) => {
+  try {
+    const question = await Question.create({
+      ...req.body,
+      createdBy: req.user._id,
+      isAiGenerated: Boolean(req.body.isAiGenerated),
+    });
+    return res.status(201).json({ question });
+  } catch (err) {
+    return res.status(400).json({ message: 'Failed to create question', error: err.message });
+  }
+});
+
+/**
+ * PUT /api/admin/questions/:id
+ */
+router.put('/questions/:id', async (req, res) => {
+  try {
+    const question = await Question.findByIdAndUpdate(req.params.id, req.body, {
+      new: true,
+      runValidators: true,
+    });
+    if (!question) {
+      return res.status(404).json({ message: 'Question not found' });
+    }
+    return res.json({ question });
+  } catch (err) {
+    return res.status(400).json({ message: 'Failed to update question', error: err.message });
+  }
+});
+
+/**
+ * DELETE /api/admin/questions/:id
+ */
+router.delete('/questions/:id', async (req, res) => {
+  try {
+    const deleted = await Question.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ message: 'Question not found' });
+    }
+    await Test.updateMany(
+      { questions: deleted._id },
+      { $pull: { questions: deleted._id } }
+    );
+    return res.json({ message: 'Question deleted' });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to delete question', error: err.message });
+  }
+});
+
+/**
+ * GET /api/admin/tests
+ */
+router.get('/tests', async (req, res) => {
+  try {
+    const { status, exam } = req.query;
+    const filter = {};
+    if (status) filter.status = status;
+    if (exam) filter.exam = exam;
+
+    const tests = await Test.find(filter)
+      .sort({ createdAt: -1 })
+      .populate('createdBy', 'name email');
+    return res.json({ tests });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to fetch tests', error: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/tests/manual
+ * Create a new manual test (draft or published) with metadata.
+ */
+router.post('/tests/manual', async (req, res) => {
+  try {
+    const {
+      title,
+      exam = 'JEE_MAIN',
+      testType = 'FULL_MOCK',
+      year,
+      shift = '',
+      durationMinutes = 180,
+      status = 'draft',
+      startTime,
+      endTime,
+      showResultImmediately = true,
+    } = req.body;
+
+    if (!title || !String(title).trim()) {
+      return res.status(400).json({ message: 'Test title is required' });
+    }
+
+    const test = await Test.create({
+      title: String(title).trim(),
+      exam,
+      testType,
+      ...(year ? { year: Number(year) } : {}),
+      ...(shift ? { shift: String(shift).trim() } : {}),
+      durationMinutes: Math.max(Number(durationMinutes) || 180, 1),
+      totalMarks: 1,
+      questions: [],
+      status: ['draft', 'published', 'archived'].includes(status) ? status : 'draft',
+      ...(startTime ? { startTime: new Date(startTime) } : {}),
+      ...(endTime ? { endTime: new Date(endTime) } : {}),
+      showResultImmediately: Boolean(showResultImmediately),
+      createdBy: req.user._id,
+    });
+
+    return res.status(201).json({ test });
+  } catch (err) {
+    return res.status(400).json({ message: err.message || 'Failed to create manual test' });
+  }
+});
+
+async function recalculateTestMarks(testId) {
+  const test = await Test.findById(testId).populate('questions');
+  if (!test) return null;
+  const total = test.questions.reduce((sum, q) => sum + (q.marks || 4), 0);
+  test.totalMarks = Math.max(total, 1);
+  await test.save();
+  return test;
+}
+
+/**
+ * POST /api/admin/tests/:testId/questions
+ * Add a newly created manual question OR attach an existing questionId from Question Bank.
+ */
+router.post('/tests/:testId/questions', async (req, res) => {
+  try {
+    const test = await Test.findById(req.params.testId);
+    if (!test) {
+      return res.status(404).json({ message: 'Test not found' });
+    }
+
+    let question;
+    if (req.body.questionId) {
+      question = await Question.findById(req.body.questionId);
+      if (!question) {
+        return res.status(404).json({ message: 'Question not found in bank' });
+      }
+      if (!test.questions.some((id) => String(id) === String(question._id))) {
+        test.questions.push(question._id);
+        await test.save();
+      }
+    } else {
+      question = await Question.create({
+        ...req.body,
+        exam: req.body.exam || test.exam,
+        isAiGenerated: false,
+        createdBy: req.user._id,
+      });
+      test.questions.push(question._id);
+      await test.save();
+    }
+
+    const updatedTest = await recalculateTestMarks(test._id);
+    return res.status(201).json({ test: updatedTest, question });
+  } catch (err) {
+    return res.status(400).json({ message: err.message || 'Failed to add question to test' });
+  }
+});
+
+/**
+ * PUT /api/admin/tests/:testId/questions/:questionId
+ * Edit an existing question inside a test.
+ */
+router.put('/tests/:testId/questions/:questionId', async (req, res) => {
+  try {
+    const question = await Question.findByIdAndUpdate(req.params.questionId, req.body, {
+      new: true,
+      runValidators: true,
+    });
+    if (!question) {
+      return res.status(404).json({ message: 'Question not found' });
+    }
+    const updatedTest = await recalculateTestMarks(req.params.testId);
+    if (!updatedTest) {
+      return res.status(404).json({ message: 'Test not found' });
+    }
+    return res.json({ test: updatedTest, question });
+  } catch (err) {
+    return res.status(400).json({ message: err.message || 'Failed to update question' });
+  }
+});
+
+/**
+ * DELETE /api/admin/tests/:testId/questions/:questionId
+ * Remove a question from a test.
+ */
+router.delete('/tests/:testId/questions/:questionId', async (req, res) => {
+  try {
+    await Test.findByIdAndUpdate(req.params.testId, {
+      $pull: { questions: req.params.questionId },
+    });
+    const updatedTest = await recalculateTestMarks(req.params.testId);
+    if (!updatedTest) {
+      return res.status(404).json({ message: 'Test not found' });
+    }
+    return res.json({ test: updatedTest });
+  } catch (err) {
+    return res.status(500).json({ message: err.message || 'Failed to remove question' });
+  }
+});
+
+/**
+ * GET /api/admin/tests/:id
+ */
+router.get('/tests/:id', async (req, res) => {
+  try {
+    const test = await Test.findById(req.params.id).populate('questions');
+    if (!test) {
+      return res.status(404).json({ message: 'Test not found' });
+    }
+    return res.json({ test });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to fetch test', error: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/tests
+ */
+router.post('/tests', async (req, res) => {
+  try {
+    const questionIds = Array.isArray(req.body.questions) ? req.body.questions : [];
+    let totalMarks = Number(req.body.totalMarks);
+    if (!totalMarks && questionIds.length > 0) {
+      const qs = await Question.find({ _id: { $in: questionIds } }, 'marks');
+      totalMarks = qs.reduce((sum, q) => sum + (q.marks || 4), 0);
+    }
+
+    const test = await Test.create({
+      ...req.body,
+      totalMarks: Math.max(totalMarks || 1, 1),
+      createdBy: req.user._id,
+    });
+    return res.status(201).json({ test });
+  } catch (err) {
+    return res.status(400).json({ message: 'Failed to create test', error: err.message });
+  }
+});
+
+/**
+ * PUT /api/admin/tests/:id
+ */
+router.put('/tests/:id', async (req, res) => {
+  try {
+    const updates = { ...req.body };
+
+    if (Array.isArray(updates.questions) && updates.totalMarks === undefined) {
+      const qs = await Question.find({ _id: { $in: updates.questions } }, 'marks');
+      const computed = qs.reduce((sum, q) => sum + (q.marks || 4), 0);
+      updates.totalMarks = Math.max(computed, 1);
+    }
+
+    const test = await Test.findByIdAndUpdate(req.params.id, updates, {
+      new: true,
+      runValidators: true,
+    }).populate('questions');
+
+    if (!test) {
+      return res.status(404).json({ message: 'Test not found' });
+    }
+    return res.json({ test });
+  } catch (err) {
+    return res.status(400).json({ message: 'Failed to update test', error: err.message });
+  }
+});
+
+/**
+ * DELETE /api/admin/tests/:id
+ */
+router.delete('/tests/:id', async (req, res) => {
+  try {
+    const deleted = await Test.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ message: 'Test not found' });
+    }
+    return res.json({ message: 'Test deleted' });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to delete test', error: err.message });
+  }
+});
+
+function escapeCsv(value) {
+  const str = String(value ?? '');
+  if (/[",\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * GET /api/admin/tests/:testId/results
+ * Supports ?format=csv for CSV export.
+ */
+router.get('/tests/:testId/results', async (req, res) => {
+  try {
+    const test = await Test.findById(req.params.testId);
+    if (!test) {
+      return res.status(404).json({ message: 'Test not found' });
+    }
+
+    const attempts = await TestAttempt.find({ testId: test._id })
+      .sort({ score: -1, accuracy: -1, submittedAt: 1 })
+      .populate('studentId', 'name email targetExam');
+
+    if (req.query.format === 'csv') {
+      const titleRow = ['Spectrum Career Institute, Giridih — Spectrum CBT', test.title, test.exam];
+      const header = ['Rank', 'Student Name', 'Email', 'Target Exam', 'Status', 'Score', 'Accuracy (%)', 'Tab Warnings', 'Submitted At'];
+      const rows = attempts.map((a, idx) => [
+        idx + 1,
+        a.studentId?.name || 'Unknown',
+        a.studentId?.email || '',
+        a.studentId?.targetExam || '',
+        a.status,
+        a.score,
+        a.accuracy,
+        a.tabSwitchWarnings,
+        a.submittedAt ? new Date(a.submittedAt).toISOString() : '',
+      ]);
+      const csv = [titleRow, header, ...rows].map((r) => r.map(escapeCsv).join(',')).join('\n');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="spectrum-cbt-test-${test._id}-results.csv"`);
+      return res.send(csv);
+    }
+
+    return res.json({ test, results: attempts });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load test results', error: err.message });
+  }
+});
+
+function detectPaperMetadataFromFilename(filename = '') {
+  const base = String(filename).replace(/\.(json|csv)$/i, '').replace(/[_-]+/g, ' ').trim();
+  let exam = 'JEE_MAIN';
+  if (/neet/i.test(base)) exam = 'NEET';
+  else if (/adv(anced)?/i.test(base)) exam = 'JEE_ADVANCED';
+
+  let testType = 'FULL_MOCK';
+  if (/pyq|previous/i.test(base)) testType = 'PYQ';
+  else if (/chapter/i.test(base)) testType = 'CHAPTER_TEST';
+  else if (/part/i.test(base)) testType = 'PART_TEST';
+
+  const yearMatch = base.match(/\b(20\d{2})\b/);
+  const year = yearMatch ? Number(yearMatch[1]) : undefined;
+
+  const shiftMatch = base.match(/(shift\s*\d+|jan\s*\d+|feb\s*\d+|apr\s*\d+|paper\s*\d+)/i);
+  const shift = shiftMatch ? shiftMatch[0] : '';
+
+  return {
+    title: base || 'Imported Test Paper',
+    exam,
+    testType,
+    year,
+    shift,
+  };
+}
+
+function parseCsvLineServer(line) {
+  const result = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      result.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  result.push(cur.trim());
+  return result;
+}
+
+function parseCsvTextToQuestions(csvText) {
+  const lines = String(csvText || '').replace(/\r\n/g, '\n').split('\n').filter((l) => l.trim());
+  if (lines.length < 2) return [];
+  const headers = parseCsvLineServer(lines[0]).map((h) => h.toLowerCase());
+  const idx = (name) => headers.indexOf(name.toLowerCase());
+  const rows = [];
+
+  for (let r = 1; r < lines.length; r += 1) {
+    const cols = parseCsvLineServer(lines[r]);
+    const get = (name) => {
+      const i = idx(name);
+      return i >= 0 ? cols[i] ?? '' : '';
+    };
+    const questionType = (get('questionType') || 'MCQ_SINGLE').toUpperCase();
+    const options =
+      questionType === 'NUMERICAL'
+        ? []
+        : [get('optionA'), get('optionB'), get('optionC'), get('optionD')].filter((v) => v !== '');
+    rows.push({
+      subject: get('subject') || 'Physics',
+      chapter: get('chapter') || 'PYQ',
+      questionType,
+      questionText: get('questionText'),
+      options,
+      correctAnswer: get('correctAnswer'),
+      solution: get('solution'),
+      difficulty: (get('difficulty') || 'medium').toLowerCase(),
+      marks: get('marks') ? Number(get('marks')) : 4,
+      negativeMarks: get('negativeMarks') ? Number(get('negativeMarks')) : 1,
+    });
+  }
+  return rows;
+}
+
+function normalizeImportedQuestionType(rawType, hasOptions) {
+  const upper = String(rawType || '').trim().toUpperCase();
+  if (['NUMERICAL', 'NVQ', 'INTEGER', 'NUMERIC', 'NAT'].includes(upper)) return 'NUMERICAL';
+  if (['MCQ_MULTI', 'MULTI', 'MSQ', 'MULTIPLE_CORRECT'].includes(upper)) return 'MCQ_MULTI';
+  if (['MCQ_SINGLE', 'MCQ', 'SCQ', 'SINGLE', 'SINGLE_CORRECT', 'OBJECTIVE'].includes(upper)) {
+    return 'MCQ_SINGLE';
+  }
+  return hasOptions ? 'MCQ_SINGLE' : 'NUMERICAL';
+}
+
+function optionValueToText(opt) {
+  if (opt === undefined || opt === null) return '';
+  if (typeof opt === 'object') {
+    return String(opt.text ?? opt.option ?? opt.value ?? opt.label ?? opt.en ?? '').trim();
+  }
+  return String(opt).trim();
+}
+
+function extractOptionsArray(raw) {
+  const candidateList = Array.isArray(raw?.options)
+    ? raw.options
+    : Array.isArray(raw?.choices)
+      ? raw.choices
+      : null;
+
+  if (candidateList) {
+    return candidateList.map(optionValueToText).filter((v) => v !== '');
+  }
+
+  if (raw?.options && typeof raw.options === 'object') {
+    const byLetters = ['A', 'B', 'C', 'D']
+      .map((k) => raw.options[k] ?? raw.options[k.toLowerCase()])
+      .map(optionValueToText)
+      .filter((v) => v !== '');
+    if (byLetters.length >= 2) return byLetters;
+
+    const byNumbers = ['1', '2', '3', '4']
+      .map((k) => raw.options[k])
+      .map(optionValueToText)
+      .filter((v) => v !== '');
+    if (byNumbers.length >= 2) return byNumbers;
+  }
+
+  const keySets = [
+    [raw?.optionA, raw?.optionB, raw?.optionC, raw?.optionD],
+    [raw?.option1, raw?.option2, raw?.option3, raw?.option4],
+    [raw?.option_a, raw?.option_b, raw?.option_c, raw?.option_d],
+    [raw?.a, raw?.b, raw?.c, raw?.d],
+  ];
+  for (const set of keySets) {
+    const mapped = set.map(optionValueToText).filter((v) => v !== '');
+    if (mapped.length >= 2) return mapped;
+  }
+  return [];
+}
+
+function extractQuestionText(raw) {
+  const qVal =
+    raw?.questionText ??
+    raw?.question ??
+    raw?.text ??
+    raw?.question_text ??
+    raw?.prompt ??
+    raw?.q;
+  if (qVal && typeof qVal === 'object') {
+    return String(qVal.text ?? qVal.en ?? qVal.statement ?? '').trim();
+  }
+  return String(qVal ?? '').trim();
+}
+
+function normalizeSingleCorrectLetter(rawAnswer, options) {
+  if (rawAnswer === undefined || rawAnswer === null) return '';
+  const cleaned = String(rawAnswer)
+    .trim()
+    .toUpperCase()
+    .replace(/^(OPTION|ANSWER|ANS|CORRECT)\s*[:\-]?\s*/i, '')
+    .replace(/[()[\].:\s]/g, '');
+
+  if (['A', 'B', 'C', 'D'].includes(cleaned)) return cleaned;
+  const digitMap = { '1': 'A', '2': 'B', '3': 'C', '4': 'D' };
+  if (digitMap[cleaned]) return digitMap[cleaned];
+
+  // Fallback: match against option text if full answer text was provided
+  const rawLower = String(rawAnswer).trim().toLowerCase();
+  const optIdx = options.findIndex((o) => o.toLowerCase() === rawLower);
+  if (optIdx >= 0 && optIdx < 4) {
+    return ['A', 'B', 'C', 'D'][optIdx];
+  }
+  return '';
+}
+
+async function importSinglePyqPaper({ paper, userId, defaultStatus = 'draft' }) {
+  const {
+    title,
+    exam = 'JEE_MAIN',
+    testType: rawTestType = 'FULL_MOCK',
+    year,
+    shift = '',
+    chapter: defaultChapter = '',
+    durationMinutes = 180,
+    totalMarks,
+    startTime,
+    endTime,
+    status = defaultStatus,
+    questions: rawQuestions,
+    sections,
+  } = paper || {};
+
+  let questions = Array.isArray(rawQuestions) ? rawQuestions : [];
+  if (questions.length === 0 && Array.isArray(sections)) {
+    questions = sections.flatMap((sec) =>
+      (Array.isArray(sec?.questions) ? sec.questions : []).map((q) => ({
+        subject: sec.subject || q.subject,
+        ...q,
+      }))
+    );
+  }
+
+  const testType = ['FULL_MOCK', 'PART_TEST', 'CHAPTER_TEST', 'PYQ'].includes(rawTestType)
+    ? rawTestType
+    : 'FULL_MOCK';
+
+  if (!title || !String(title).trim()) {
+    throw new Error('Paper title is required');
+  }
+  if (!['JEE_MAIN', 'JEE_ADVANCED', 'NEET'].includes(exam)) {
+    throw new Error(`Invalid exam type: ${exam}`);
+  }
+  if (!Array.isArray(questions) || questions.length === 0) {
+    throw new Error('Questions array must not be empty');
+  }
+
+  const validDocs = [];
+  const errors = [];
+
+  questions.forEach((raw, idx) => {
+    const qNum = idx + 1;
+    const questionText = extractQuestionText(raw);
+    if (!questionText) {
+      errors.push({ index: qNum, reason: 'Missing questionText' });
+      return;
+    }
+
+    const options = extractOptionsArray(raw);
+    const questionType = normalizeImportedQuestionType(raw?.questionType || raw?.type, options.length > 0);
+
+    if (questionType !== 'NUMERICAL' && options.length < 2) {
+      errors.push({ index: qNum, reason: 'MCQ questions must include at least 2 options' });
+      return;
+    }
+
+    let correctAnswer =
+      raw?.correctAnswer ??
+      raw?.answer ??
+      raw?.correct_answer ??
+      raw?.ans ??
+      raw?.correctOption ??
+      raw?.correct_option ??
+      raw?.rightAnswer ??
+      raw?.correct;
+    if (questionType === 'NUMERICAL') {
+      const cleanedNum = String(correctAnswer ?? '').trim();
+      const num = Number(cleanedNum);
+      if (cleanedNum === '' || !Number.isFinite(num)) {
+        errors.push({ index: qNum, reason: `Invalid numeric correctAnswer: "${correctAnswer}"` });
+        return;
+      }
+      correctAnswer = num;
+    } else if (questionType === 'MCQ_MULTI') {
+      const arr = (Array.isArray(correctAnswer)
+        ? correctAnswer
+        : String(correctAnswer || '').split(',')
+      )
+        .map((s) => normalizeSingleCorrectLetter(s, options))
+        .filter(Boolean);
+      if (!arr.length) {
+        errors.push({ index: qNum, reason: 'Missing correctAnswer for MCQ_MULTI' });
+        return;
+      }
+      correctAnswer = arr;
+    } else {
+      const letter = normalizeSingleCorrectLetter(correctAnswer, options);
+      if (!['A', 'B', 'C', 'D'].includes(letter)) {
+        errors.push({
+          index: qNum,
+          reason: `Invalid MCQ correctAnswer "${correctAnswer}" (expected A, B, C, or D)`,
+        });
+        return;
+      }
+      correctAnswer = letter;
+    }
+
+    validDocs.push({
+      exam,
+      subject: String(raw.subject || raw.section || 'Physics').trim(),
+      chapter: String(raw.chapter || defaultChapter || (testType === 'PYQ' ? 'PYQ' : 'General')).trim(),
+      conceptTag: String(raw.conceptTag || '').trim(),
+      difficulty: ['easy', 'medium', 'hard'].includes(String(raw.difficulty || '').toLowerCase())
+        ? String(raw.difficulty).toLowerCase()
+        : 'medium',
+      questionType,
+      questionText,
+      questionImageUrl: String(raw.questionImageUrl || ''),
+      options: questionType === 'NUMERICAL' ? [] : options.slice(0, 4),
+      optionImages:
+        questionType === 'NUMERICAL'
+          ? []
+          : Array.isArray(raw.optionImages)
+            ? raw.optionImages.slice(0, 4).map((u) => String(u || ''))
+            : ['', '', '', ''],
+      correctAnswer,
+      solution: String(raw.solution || raw.explanation || raw.sol || '').trim(),
+      solutionImageUrl: String(raw.solutionImageUrl || ''),
+      marks: Number.isFinite(Number(raw.marks ?? raw.positiveMarks))
+        ? Number(raw.marks ?? raw.positiveMarks)
+        : 4,
+      negativeMarks: Number.isFinite(Number(raw.negativeMarks ?? raw.negative))
+        ? Number(raw.negativeMarks ?? raw.negative)
+        : 1,
+      isAiGenerated: false,
+      createdBy: userId,
+    });
+  });
+
+  if (errors.length > 0) {
+    console.warn(`JSON import warnings for "${title}":`, JSON.stringify(errors));
+  }
+
+  if (!validDocs.length) {
+    const err = new Error('No valid questions found to import');
+    err.summary = {
+      totalReceived: questions.length,
+      insertedCount: 0,
+      skippedCount: errors.length,
+      skippedReasons: errors,
+      errors,
+    };
+    throw err;
+  }
+
+  const insertedDocs = await Question.insertMany(validDocs, { ordered: false });
+  const computedMarks = insertedDocs.reduce((sum, q) => sum + (q.marks || 4), 0);
+  const finalTotalMarks =
+    Number.isFinite(Number(totalMarks)) && Number(totalMarks) > 0
+      ? Number(totalMarks)
+      : Math.max(computedMarks, 1);
+
+  const test = await Test.create({
+    title: String(title).trim(),
+    exam,
+    testType,
+    ...(testType === 'PYQ' && year ? { year: Number(year) } : {}),
+    ...(testType === 'PYQ' && shift ? { shift: String(shift).trim() } : {}),
+    ...(startTime ? { startTime: new Date(startTime) } : {}),
+    ...(endTime ? { endTime: new Date(endTime) } : {}),
+    durationMinutes: Math.max(Number(durationMinutes) || 180, 5),
+    totalMarks: finalTotalMarks,
+    questions: insertedDocs.map((q) => q._id),
+    status: ['draft', 'published'].includes(status) ? status : 'draft',
+    showResultImmediately: true,
+    createdBy: userId,
+  });
+
+  return {
+    test,
+    testId: test._id,
+    summary: {
+      totalReceived: questions.length,
+      insertedCount: insertedDocs.length,
+      skippedCount: errors.length,
+      skippedReasons: errors,
+      errors,
+    },
+  };
+}
+
+/**
+ * POST /api/admin/pyq/bulk-import
+ * Bulk-import a single complete PYQ paper.
+ */
+router.post('/pyq/bulk-import', async (req, res) => {
+  try {
+    const result = await importSinglePyqPaper({
+      paper: req.body,
+      userId: req.user._id,
+      defaultStatus: req.body.status || 'draft',
+    });
+    return res.status(201).json(result);
+  } catch (err) {
+    return res.status(err.summary ? 422 : 400).json({
+      message: err.message || 'Bulk PYQ import failed',
+      ...(err.summary ? { summary: err.summary } : {}),
+    });
+  }
+});
+
+/**
+ * POST /api/admin/pyq/batch-import
+ * Accepts either JSON { papers: [...], status } OR multipart/form-data multiple JSON/CSV files.
+ */
+async function handleBatchImport(req, res) {
+  try {
+    const defaultStatus = req.body?.status === 'published' ? 'published' : 'draft';
+    const papersToProcess = [];
+
+    if (Array.isArray(req.files) && req.files.length > 0) {
+      for (const file of req.files) {
+        const meta = detectPaperMetadataFromFilename(file.originalname);
+        const rawText = file.buffer.toString('utf8');
+        try {
+          if (file.originalname.toLowerCase().endsWith('.csv')) {
+            const qs = parseCsvTextToQuestions(rawText);
+            papersToProcess.push({
+              ...meta,
+              questions: qs,
+              sourceName: file.originalname,
+            });
+          } else {
+            const parsed = JSON.parse(rawText);
+            if (Array.isArray(parsed)) {
+              papersToProcess.push({
+                ...meta,
+                questions: parsed,
+                sourceName: file.originalname,
+              });
+            } else if (Array.isArray(parsed?.papers)) {
+              parsed.papers.forEach((p, idx) => {
+                papersToProcess.push({
+                  ...meta,
+                  ...p,
+                  sourceName: `${file.originalname} (#${idx + 1})`,
+                });
+              });
+            } else {
+              papersToProcess.push({
+                ...meta,
+                ...parsed,
+                sourceName: file.originalname,
+              });
+            }
+          }
+        } catch (parseErr) {
+          papersToProcess.push({
+            sourceName: file.originalname,
+            parseError: parseErr.message || 'Invalid JSON/CSV file',
+          });
+        }
+      }
+    } else if (Array.isArray(req.body?.papers)) {
+      req.body.papers.forEach((p, idx) => {
+        papersToProcess.push({
+          ...p,
+          sourceName: p.title || `Paper #${idx + 1}`,
+        });
+      });
+    } else if (Array.isArray(req.body?.questions)) {
+      papersToProcess.push({
+        ...req.body,
+        sourceName: req.body.title || 'Imported Paper',
+      });
+    } else {
+      return res.status(400).json({ message: 'Provide papers/questions or upload JSON/CSV files' });
+    }
+
+    const created = [];
+    const failed = [];
+    let totalQuestionsInserted = 0;
+
+    for (const item of papersToProcess) {
+      if (item.parseError) {
+        failed.push({ name: item.sourceName, reason: item.parseError });
+        continue;
+      }
+      try {
+        const resItem = await importSinglePyqPaper({
+          paper: item,
+          userId: req.user._id,
+          defaultStatus,
+        });
+        totalQuestionsInserted += resItem.summary.insertedCount;
+        created.push({
+          name: item.sourceName,
+          testId: resItem.testId,
+          title: resItem.test.title,
+          exam: resItem.test.exam,
+          testType: resItem.test.testType,
+          year: resItem.test.year,
+          status: resItem.test.status,
+          insertedCount: resItem.summary.insertedCount,
+          skippedCount: resItem.summary.skippedCount,
+          skippedReasons: resItem.summary.skippedReasons,
+        });
+      } catch (err) {
+        failed.push({
+          name: item.sourceName,
+          reason: err.message || 'Import failed',
+          skippedReasons: Array.isArray(err.summary?.skippedReasons)
+            ? err.summary.skippedReasons.slice(0, 5)
+            : [],
+        });
+      }
+    }
+
+    return res.status(201).json({
+      summary: {
+        totalPapers: papersToProcess.length,
+        papersCreated: created.length,
+        totalQuestionsInserted,
+        failedCount: failed.length,
+      },
+      created,
+      failed,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: err.message || 'Batch JSON import failed' });
+  }
+}
+
+router.post('/pyq/batch-import', upload.array('files', 50), handleBatchImport);
+router.post('/tests/import-json', upload.array('files', 50), handleBatchImport);
+
+module.exports = router;

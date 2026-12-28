@@ -1,0 +1,751 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Users,
+  Radio,
+  CalendarClock,
+  Activity,
+  Database,
+  FileEdit,
+  FileSpreadsheet,
+  FileUp,
+  PlusCircle,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Trophy,
+  Eye,
+  X,
+  Search,
+} from 'lucide-react';
+import DashboardLayout from '../components/DashboardLayout';
+import { ADMIN_NAV_ITEMS } from '../constants/adminNav';
+import { useAuth } from '../context/AuthContext';
+import { apiRequest } from '../services/api';
+import { getExamBadgeClass, getExamLabel } from '../utils/examBadge';
+
+const LIFECYCLE_BADGE = {
+  live: 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200',
+  upcoming: 'bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200',
+  draft: 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200',
+  completed: 'bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200',
+};
+
+const LIFECYCLE_LABEL = {
+  live: 'Live',
+  upcoming: 'Upcoming',
+  draft: 'Draft',
+  completed: 'Completed',
+};
+
+export default function AdminDashboard() {
+  const { user } = useAuth();
+  const [stats, setStats] = useState({
+    totalStudents: 0,
+    totalTests: 0,
+    publishedTests: 0,
+    liveTests: 0,
+    upcomingTests: 0,
+    draftTests: 0,
+    completedTests: 0,
+    totalQuestions: 0,
+    totalAttempts: 0,
+  });
+  const [tests, setTests] = useState([]);
+  const [recentAttempts, setRecentAttempts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  // Test Series Overview filters
+  const [activeTab, setActiveTab] = useState('all');
+  const [examFilter, setExamFilter] = useState('');
+
+  // Registered Students Modal
+  const [showStudentsModal, setShowStudentsModal] = useState(false);
+  const [students, setStudents] = useState([]);
+  const [studentsLoading, setStudentsLoading] = useState(false);
+  const [studentsError, setStudentsError] = useState('');
+  const [studentExamFilter, setStudentExamFilter] = useState('');
+  const [studentSearch, setStudentSearch] = useState('');
+
+  const openStudentsModal = async () => {
+    setShowStudentsModal(true);
+    setStudentsLoading(true);
+    setStudentsError('');
+    try {
+      const data = await apiRequest('/admin/students');
+      setStudents(data.students || []);
+    } catch (err) {
+      setStudentsError(err.message || 'Failed to load students');
+    } finally {
+      setStudentsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    apiRequest('/admin/dashboard-stats')
+      .then((data) => {
+        if (!active) return;
+        setStats(data.stats || {});
+        setTests(data.tests || []);
+        setRecentAttempts(data.recentAttempts || []);
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Failed to load stats');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const statCards = [
+    {
+      label: 'Total Students',
+      subtitle: 'Click to view JEE / NEET list',
+      value: stats.totalStudents,
+      icon: Users,
+      iconStyle: 'bg-blue-50 text-blue-600 ring-blue-100',
+      onClick: openStudentsModal,
+    },
+    {
+      label: 'Live Tests',
+      subtitle: 'Active right now for students',
+      value: stats.liveTests,
+      icon: Radio,
+      iconStyle: 'bg-emerald-50 text-emerald-600 ring-emerald-100',
+    },
+    {
+      label: 'Upcoming Tests',
+      subtitle: 'Scheduled for future',
+      value: stats.upcomingTests,
+      icon: CalendarClock,
+      iconStyle: 'bg-amber-50 text-amber-600 ring-amber-100',
+    },
+    {
+      label: 'Total Attempts',
+      subtitle: 'Submitted exam scripts',
+      value: stats.totalAttempts,
+      icon: Activity,
+      iconStyle: 'bg-cyan-50 text-cyan-600 ring-cyan-100',
+    },
+  ];
+
+  const byExam = examFilter ? tests.filter((t) => t.exam === examFilter) : tests;
+
+  const tabCounts = {
+    all: byExam.length,
+    live: byExam.filter((t) => t.lifecycleStatus === 'live').length,
+    upcoming: byExam.filter((t) => t.lifecycleStatus === 'upcoming').length,
+    draft: byExam.filter((t) => t.lifecycleStatus === 'draft').length,
+    completed: byExam.filter((t) => t.lifecycleStatus === 'completed').length,
+  };
+
+  const visibleTests =
+    activeTab === 'all'
+      ? byExam
+      : byExam.filter((t) => t.lifecycleStatus === activeTab);
+
+  const emptyOverviewText =
+    activeTab === 'live'
+      ? 'No live tests right now. Use JSON Importer, Import PDF, or Create Test to publish one.'
+      : activeTab === 'upcoming'
+        ? 'No upcoming tests scheduled.'
+        : activeTab === 'draft'
+          ? 'No draft tests awaiting review.'
+          : activeTab === 'completed'
+            ? 'No completed or archived tests yet.'
+            : 'No tests created yet. Use JSON Importer, Import PDF, or Create Test to publish one.';
+
+  return (
+    <DashboardLayout
+      title="Admin Control Center"
+      subtitle={`Signed in as ${user?.name || 'Admin'} (${user?.email || ''})`}
+      navItems={ADMIN_NAV_ITEMS}
+    >
+      {error && (
+        <div className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      {/* Hero Banner & Quick Actions */}
+      <div className="mb-6 flex flex-col justify-between gap-5 rounded-2xl bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 p-6 text-white shadow-lg lg:flex-row lg:items-center">
+        <div className="max-w-2xl">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/20 px-3 py-0.5 text-xs font-semibold text-cyan-300 ring-1 ring-inset ring-cyan-400/30">
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            Official Test Series Manager
+          </span>
+          <h2 className="mt-2.5 text-xl font-bold sm:text-2xl">
+            Import &amp; Publish NTA-Grade Mock Tests
+          </h2>
+          <p className="mt-1.5 text-sm text-slate-300">
+            Upload any JEE Main, JEE Advanced, or NEET test (Full Mock, Part Test, Chapter Test, or PYQ) via JSON, import from PDF, or build manually.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <Link
+            to="/admin/json-importer"
+            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-500 to-cyan-500 px-5 py-3 text-sm font-semibold text-white shadow-md transition hover:from-blue-600 hover:to-cyan-600"
+          >
+            Import Test via JSON
+            <ArrowRight className="h-4 w-4" />
+          </Link>
+          <Link
+            to="/admin/create-test"
+            className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-bold text-slate-900 shadow-md transition hover:bg-slate-100"
+          >
+            <PlusCircle className="h-4 w-4 text-blue-600" />
+            Create Manual Test
+          </Link>
+          <Link
+            to="/admin/import-pdf"
+            className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-3 text-sm font-semibold text-white backdrop-blur-xs transition hover:bg-white/20"
+          >
+            <FileUp className="h-4 w-4" />
+            Import from PDF
+          </Link>
+        </div>
+      </div>
+
+      {/* Primary KPI Stat Cards */}
+      <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {statCards.map((card) => {
+          const Icon = card.icon;
+          const isClickable = typeof card.onClick === 'function';
+          return (
+            <div
+              key={card.label}
+              onClick={card.onClick}
+              role={isClickable ? 'button' : undefined}
+              tabIndex={isClickable ? 0 : undefined}
+              onKeyDown={
+                isClickable
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        card.onClick();
+                      }
+                    }
+                  : undefined
+              }
+              className={`rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition-all hover:border-blue-200 hover:shadow-md ${
+                isClickable ? 'cursor-pointer ring-offset-2 focus:outline-none focus:ring-2 focus:ring-blue-500' : ''
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-500">{card.label}</p>
+                  <p className="mt-2.5 text-2xl font-bold tracking-tight text-slate-900">
+                    {loading ? '—' : card.value}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-400">{card.subtitle}</p>
+                </div>
+                <div
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow-xs ring-1 ring-inset ${card.iconStyle}`}
+                >
+                  <Icon className="h-5 w-5" />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Subtle Secondary Row: Question Bank & Drafts */}
+      <div className="mb-8 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Link
+          to="/admin/questions"
+          className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-sm shadow-xs transition hover:border-blue-200 hover:bg-slate-50/70"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+              <Database className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="font-semibold text-slate-800">Question Bank</p>
+              <p className="text-xs text-slate-500">Approved MCQs &amp; NVQs</p>
+            </div>
+          </div>
+          <span className="text-lg font-bold text-slate-900">
+            {loading ? '—' : stats.totalQuestions}
+          </span>
+        </Link>
+
+        <Link
+          to="/admin/tests"
+          className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-sm shadow-xs transition hover:border-blue-200 hover:bg-slate-50/70"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+              <FileEdit className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="font-semibold text-slate-800">Draft Tests</p>
+              <p className="text-xs text-slate-500">Awaiting review &amp; publish</p>
+            </div>
+          </div>
+          <span className="text-lg font-bold text-slate-900">
+            {loading ? '—' : stats.draftTests}
+          </span>
+        </Link>
+      </div>
+
+      {/* Tabbed Test Series Overview */}
+      <div className="mb-8 rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+        <div className="border-b border-slate-200 px-6 py-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Test Series Overview</h3>
+              <p className="text-xs text-slate-500">
+                Real-time sync with Student Portal (Live, Upcoming, Drafts &amp; Completed)
+              </p>
+            </div>
+            <Link
+              to="/admin/tests"
+              className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600 hover:text-cyan-600"
+            >
+              Manage All Tests
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            {/* Lifecycle Tabs */}
+            <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-50 p-1">
+              {[
+                { id: 'all', label: `All (${tabCounts.all})` },
+                { id: 'live', label: `Live Tests (${tabCounts.live})` },
+                { id: 'upcoming', label: `Upcoming (${tabCounts.upcoming})` },
+                { id: 'draft', label: `Drafts (${tabCounts.draft})` },
+                { id: 'completed', label: `Completed (${tabCounts.completed})` },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    activeTab === tab.id
+                      ? 'bg-gradient-to-r from-blue-600 to-cyan-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Right-aligned Exam Filter Pills */}
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: 'All Exams', value: '' },
+                { label: 'JEE Main', value: 'JEE_MAIN' },
+                { label: 'JEE Advanced', value: 'JEE_ADVANCED' },
+                { label: 'NEET', value: 'NEET' },
+              ].map((pill) => (
+                <button
+                  key={pill.label}
+                  type="button"
+                  onClick={() => setExamFilter(pill.value)}
+                  className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                    examFilter === pill.value
+                      ? 'bg-[#0f3460] text-white'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="px-6 py-3">Test Title</th>
+                <th className="px-6 py-3">Exam</th>
+                <th className="px-6 py-3">Status</th>
+                <th className="px-6 py-3">Schedule</th>
+                <th className="px-6 py-3">Paper</th>
+                <th className="px-6 py-3">Attempts</th>
+                <th className="px-6 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
+                <tr>
+                  <td colSpan={7} className="px-6 py-8 text-center text-slate-500">
+                    Loading tests...
+                  </td>
+                </tr>
+              ) : visibleTests.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-6 py-10 text-center text-slate-500">
+                    {emptyOverviewText}
+                  </td>
+                </tr>
+              ) : (
+                visibleTests.map((t) => (
+                  <tr key={t._id} className="hover:bg-slate-50/70">
+                    <td className="px-6 py-3.5">
+                      <p className="font-semibold text-slate-900">{t.title}</p>
+                      <p className="text-xs text-slate-500">{t.testType}</p>
+                    </td>
+                    <td className="px-6 py-3.5">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${getExamBadgeClass(t.exam)}`}
+                      >
+                        {getExamLabel(t.exam)}
+                      </span>
+                    </td>
+                    <td className="px-6 py-3.5">
+                      <span
+                        className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                          LIFECYCLE_BADGE[t.lifecycleStatus]
+                        }`}
+                      >
+                        {LIFECYCLE_LABEL[t.lifecycleStatus]}
+                      </span>
+                    </td>
+                    <td className="px-6 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                      {t.startTime || t.endTime ? (
+                        <div>
+                          {t.startTime && <p>Start: {new Date(t.startTime).toLocaleString()}</p>}
+                          {t.endTime && <p>End: {new Date(t.endTime).toLocaleString()}</p>}
+                        </div>
+                      ) : (
+                        'Always Open'
+                      )}
+                    </td>
+                    <td className="px-6 py-3.5 text-xs text-slate-600 whitespace-nowrap">
+                      {t.questionCount} Qs • {t.totalMarks} M • {t.durationMinutes}m
+                    </td>
+                    <td className="px-6 py-3.5 font-semibold text-slate-900">
+                      {t.attemptCount}
+                    </td>
+                    <td className="px-6 py-3.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Link
+                          to={`/admin/tests/${t._id}/review`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          {t.lifecycleStatus === 'draft' ? 'Review / Publish' : 'Edit'}
+                        </Link>
+                        <Link
+                          to={`/admin/tests?results=${t._id}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-xs font-semibold text-cyan-800 hover:bg-cyan-100"
+                        >
+                          <Trophy className="h-3.5 w-3.5" />
+                          Results
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Recent Test Attempts Table */}
+      <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">Recent Test Attempts</h3>
+            <p className="text-xs text-slate-500">Latest student submissions across all exams</p>
+          </div>
+          <Link
+            to="/admin/tests"
+            className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600 hover:text-cyan-600"
+          >
+            View All Tests
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="px-6 py-3">Student</th>
+                <th className="px-6 py-3">Test</th>
+                <th className="px-6 py-3">Status</th>
+                <th className="px-6 py-3">Score</th>
+                <th className="px-6 py-3">Accuracy</th>
+                <th className="px-6 py-3">Date / Time</th>
+                <th className="px-6 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
+                <tr>
+                  <td colSpan={7} className="px-6 py-8 text-center text-slate-500">
+                    Loading recent attempts...
+                  </td>
+                </tr>
+              ) : recentAttempts.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-6 py-10 text-center text-slate-500">
+                    No test attempts yet. Publish a test to see student submissions here.
+                  </td>
+                </tr>
+              ) : (
+                recentAttempts.map((attempt) => {
+                  const isSubmitted = attempt.status === 'submitted';
+                  const scoreVal = Number(attempt.score ?? 0);
+                  const scoreColor =
+                    scoreVal < 0
+                      ? 'text-red-600'
+                      : scoreVal === 0
+                        ? 'text-slate-600'
+                        : 'text-emerald-700';
+                  const timestamp = attempt.submittedAt || attempt.createdAt;
+
+                  return (
+                    <tr key={attempt._id} className="hover:bg-slate-50/70">
+                      <td className="px-6 py-3.5">
+                        <p className="font-semibold text-slate-900">
+                          {attempt.studentId?.name || 'Unknown'}
+                        </p>
+                        <p className="text-xs text-slate-500">{attempt.studentId?.email}</p>
+                      </td>
+                      <td className="px-6 py-3.5">
+                        <p className="font-medium text-slate-800">
+                          {attempt.testId?.title || 'Deleted Test'}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {getExamLabel(attempt.testId?.exam)}
+                        </p>
+                      </td>
+                      <td className="px-6 py-3.5">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            isSubmitted
+                              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'
+                              : 'bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200'
+                          }`}
+                        >
+                          {isSubmitted ? (
+                            <CheckCircle2 className="h-3 w-3" />
+                          ) : (
+                            <Clock className="h-3 w-3" />
+                          )}
+                          {isSubmitted ? 'Submitted' : 'In Progress'}
+                        </span>
+                      </td>
+                      <td className="px-6 py-3.5 font-bold">
+                        <span className={scoreColor}>{scoreVal}</span>
+                        <span className="text-slate-400 font-medium">
+                          {' '}
+                          / {attempt.testId?.totalMarks || '—'}
+                        </span>
+                      </td>
+                      <td className="px-6 py-3.5 font-medium text-slate-700">
+                        {attempt.accuracy}%
+                      </td>
+                      <td className="px-6 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                        {timestamp ? new Date(timestamp).toLocaleString() : '—'}
+                      </td>
+                      <td className="px-6 py-3.5 text-right">
+                        {attempt.testId?._id ? (
+                          <Link
+                            to={`/admin/tests?results=${attempt.testId._id}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:border-blue-300 hover:bg-blue-50"
+                          >
+                            View
+                            <ExternalLink className="h-3 w-3" />
+                          </Link>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Registered Students Modal */}
+      {showStudentsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          onClick={() => setShowStudentsModal(false)}
+        >
+          <div
+            className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600 ring-1 ring-inset ring-blue-100">
+                  <Users className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Registered Students ({students.length})
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Aspirants enrolled on Spectrum CBT (JEE &amp; NEET)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowStudentsModal(false)}
+                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+                aria-label="Close modal"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Filter & Search Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-6 py-3">
+              <div className="flex items-center gap-1.5">
+                {[
+                  { key: '', label: `All (${students.length})` },
+                  {
+                    key: 'JEE',
+                    label: `JEE (${students.filter((s) => s.targetExam !== 'NEET').length})`,
+                  },
+                  {
+                    key: 'NEET',
+                    label: `NEET (${students.filter((s) => s.targetExam === 'NEET').length})`,
+                  },
+                ].map((pill) => (
+                  <button
+                    key={pill.key || 'all'}
+                    type="button"
+                    onClick={() => setStudentExamFilter(pill.key)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                      studentExamFilter === pill.key
+                        ? 'bg-slate-900 text-white'
+                        : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                  placeholder="Search name or email..."
+                  className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-700 placeholder-slate-400 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto">
+              {studentsLoading ? (
+                <div className="px-6 py-12 text-center text-sm text-slate-500">
+                  Loading registered students...
+                </div>
+              ) : studentsError ? (
+                <div className="m-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                  {studentsError}
+                </div>
+              ) : (() => {
+                  const q = studentSearch.trim().toLowerCase();
+                  const filteredStudents = students.filter((s) => {
+                    const isNeet = s.targetExam === 'NEET';
+                    if (studentExamFilter === 'NEET' && !isNeet) return false;
+                    if (studentExamFilter === 'JEE' && isNeet) return false;
+                    if (
+                      q &&
+                      !s.name?.toLowerCase().includes(q) &&
+                      !s.email?.toLowerCase().includes(q)
+                    ) {
+                      return false;
+                    }
+                    return true;
+                  });
+
+                  if (filteredStudents.length === 0) {
+                    return (
+                      <div className="px-6 py-12 text-center text-sm text-slate-500">
+                        {students.length === 0
+                          ? 'No students have registered yet.'
+                          : 'No students match the selected filter.'}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <table className="w-full text-left text-sm">
+                      <thead className="sticky top-0 border-b border-slate-100 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                        <tr>
+                          <th className="px-6 py-3">#</th>
+                          <th className="px-6 py-3">Student Name</th>
+                          <th className="px-6 py-3">Exam</th>
+                          <th className="px-6 py-3">Tests Attempted</th>
+                          <th className="px-6 py-3">Joined</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredStudents.map((s, idx) => {
+                          const isNeet = s.targetExam === 'NEET';
+                          return (
+                            <tr key={s._id} className="hover:bg-slate-50/70">
+                              <td className="px-6 py-3.5 text-xs font-medium text-slate-400">
+                                {idx + 1}
+                              </td>
+                              <td className="px-6 py-3.5">
+                                <p className="font-semibold text-slate-900">{s.name}</p>
+                                <p className="text-xs text-slate-500">{s.email}</p>
+                              </td>
+                              <td className="px-6 py-3.5">
+                                <span
+                                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                                    isNeet
+                                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'
+                                      : 'bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200'
+                                  }`}
+                                >
+                                  {isNeet ? 'NEET' : 'JEE'}
+                                </span>
+                              </td>
+                              <td className="px-6 py-3.5 font-medium text-slate-700">
+                                {s.attemptCount || 0}
+                              </td>
+                              <td className="px-6 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                                {s.createdAt
+                                  ? new Date(s.createdAt).toLocaleDateString('en-IN', {
+                                      day: '2-digit',
+                                      month: 'short',
+                                      year: 'numeric',
+                                    })
+                                  : '—'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  );
+                })()}
+            </div>
+          </div>
+        </div>
+      )}
+    </DashboardLayout>
+  );
+}

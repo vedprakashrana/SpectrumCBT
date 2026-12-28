@@ -1,0 +1,484 @@
+const express = require('express');
+const Test = require('../models/Test');
+const TestAttempt = require('../models/TestAttempt');
+const { protect, authorizeRoles } = require('../middleware/auth');
+const { classifyTestStatus } = require('../utils/testStatus');
+
+const router = express.Router();
+
+router.use(protect, authorizeRoles('student', 'admin'));
+
+function computeRemainingSeconds(test, attempt) {
+  const durationSec = (test.durationMinutes || 60) * 60;
+  const elapsedSec = Math.floor((Date.now() - new Date(attempt.startedAt).getTime()) / 1000);
+  return Math.max(durationSec - elapsedSec, 0);
+}
+
+function sanitizeQuestionForExam(q) {
+  return {
+    _id: q._id,
+    exam: q.exam,
+    subject: q.subject,
+    chapter: q.chapter,
+    conceptTag: q.conceptTag,
+    difficulty: q.difficulty,
+    questionType: q.questionType,
+    questionText: q.questionText,
+    questionTextHi: q.questionTextHi,
+    questionImageUrl: q.questionImageUrl || '',
+    options: q.options || [],
+    optionImages: q.optionImages || [],
+    optionsHi: q.optionsHi || [],
+    marks: q.marks ?? 4,
+    negativeMarks: q.negativeMarks ?? 1,
+  };
+}
+
+function isAttempted(response) {
+  if (response === null || response === undefined) return false;
+  if (Array.isArray(response)) return response.length > 0;
+  return String(response).trim() !== '';
+}
+
+function evaluateResponse(question, response) {
+  if (!isAttempted(response)) {
+    return { attempted: false, isCorrect: false, delta: 0, negativeLost: 0 };
+  }
+
+  const marks = question.marks ?? 4;
+  const neg = question.negativeMarks ?? 1;
+  let isCorrect = false;
+
+  if (question.questionType === 'MCQ_SINGLE') {
+    isCorrect =
+      String(response).trim().toUpperCase() ===
+      String(question.correctAnswer).trim().toUpperCase();
+  } else if (question.questionType === 'MCQ_MULTI') {
+    const expected = (Array.isArray(question.correctAnswer)
+      ? question.correctAnswer
+      : String(question.correctAnswer).split(',')
+    )
+      .map((s) => String(s).trim().toUpperCase())
+      .filter(Boolean)
+      .sort();
+
+    const actual = (Array.isArray(response) ? response : String(response).split(','))
+      .map((s) => String(s).trim().toUpperCase())
+      .filter(Boolean)
+      .sort();
+
+    isCorrect =
+      expected.length === actual.length &&
+      expected.every((val, idx) => val === actual[idx]);
+  } else if (question.questionType === 'NUMERICAL') {
+    const actualNum = Number(response);
+    const expectedNum = Number(question.correctAnswer);
+    isCorrect =
+      Number.isFinite(actualNum) &&
+      Number.isFinite(expectedNum) &&
+      Math.abs(actualNum - expectedNum) <= 0.01;
+  }
+
+  if (isCorrect) {
+    return { attempted: true, isCorrect: true, delta: marks, negativeLost: 0 };
+  }
+  return { attempted: true, isCorrect: false, delta: -neg, negativeLost: neg };
+}
+
+async function finalizeAttemptSubmission(attempt, test, incomingAnswers = null) {
+  if (attempt.status === 'submitted') return attempt;
+
+  if (Array.isArray(incomingAnswers)) {
+    const incomingMap = new Map(
+      incomingAnswers.map((a) => [String(a.questionId), a])
+    );
+    attempt.answers = attempt.answers.map((existing) => {
+      const inc = incomingMap.get(String(existing.questionId));
+      if (!inc) return existing;
+      return {
+        questionId: existing.questionId,
+        response: inc.response !== undefined ? inc.response : existing.response,
+        status: inc.status || existing.status,
+        timeSpentSeconds:
+          Number.isFinite(Number(inc.timeSpentSeconds))
+            ? Number(inc.timeSpentSeconds)
+            : existing.timeSpentSeconds,
+      };
+    });
+  }
+
+  const answerMap = new Map(
+    attempt.answers.map((a) => [String(a.questionId), a])
+  );
+
+  let totalScore = 0;
+  let attemptedCount = 0;
+  let correctCount = 0;
+  const subjectBreakdown = {};
+
+  for (const q of test.questions || []) {
+    const ans = answerMap.get(String(q._id));
+    const evaluation = evaluateResponse(q, ans?.response);
+
+    totalScore += evaluation.delta;
+    if (evaluation.attempted) attemptedCount += 1;
+    if (evaluation.isCorrect) correctCount += 1;
+
+    const subj = q.subject || 'General';
+    if (!subjectBreakdown[subj]) {
+      subjectBreakdown[subj] = {
+        total: 0,
+        attempted: 0,
+        correct: 0,
+        incorrect: 0,
+        score: 0,
+        maxMarks: 0,
+      };
+    }
+    subjectBreakdown[subj].total += 1;
+    subjectBreakdown[subj].maxMarks += q.marks ?? 4;
+    subjectBreakdown[subj].score += evaluation.delta;
+    if (evaluation.attempted) {
+      subjectBreakdown[subj].attempted += 1;
+      if (evaluation.isCorrect) subjectBreakdown[subj].correct += 1;
+      else subjectBreakdown[subj].incorrect += 1;
+    }
+  }
+
+  const accuracy =
+    attemptedCount > 0 ? Math.round((correctCount / attemptedCount) * 100) : 0;
+
+  attempt.score = totalScore;
+  attempt.accuracy = accuracy;
+  attempt.subjectBreakdown = subjectBreakdown;
+  attempt.status = 'submitted';
+  attempt.submittedAt = new Date();
+  await attempt.save();
+  return attempt;
+}
+
+/**
+ * GET /api/student/tests
+ * Returns all Admin-published tests (including upcoming scheduled tests) with attempt status.
+ * Auto-submits any expired in_progress attempts.
+ */
+router.get('/tests', async (req, res) => {
+  try {
+    const now = new Date();
+    const tests = await Test.find({
+      status: 'published',
+      isCustomPractice: { $ne: true },
+      $or: [{ endTime: { $exists: false } }, { endTime: null }, { endTime: { $gte: now } }],
+    }).sort({ createdAt: -1 });
+
+    const attempts = await TestAttempt.find({ studentId: req.user._id })
+      .sort({ createdAt: -1 })
+      .populate('testId', 'title exam totalMarks durationMinutes');
+
+    // Auto-submit any in_progress attempt whose duration has expired
+    for (const att of attempts) {
+      if (att.status === 'in_progress' && att.testId) {
+        if (computeRemainingSeconds(att.testId, att) <= 0) {
+          const fullTest = await Test.findById(att.testId._id).populate('questions');
+          if (fullTest) {
+            await finalizeAttemptSubmission(att, fullTest);
+          }
+        }
+      }
+    }
+
+    const attemptByTest = new Map();
+    for (const att of attempts) {
+      const tid = String(att.testId?._id || att.testId);
+      if (!attemptByTest.has(tid)) {
+        attemptByTest.set(tid, att);
+      }
+    }
+
+    const enrichedTests = tests.map((t) => {
+      const latest = attemptByTest.get(String(t._id));
+      const lifecycleStatus = classifyTestStatus(t, now);
+      return {
+        _id: t._id,
+        title: t.title,
+        exam: t.exam,
+        testType: t.testType,
+        year: t.year || null,
+        shift: t.shift || '',
+        durationMinutes: t.durationMinutes,
+        totalMarks: t.totalMarks,
+        questionCount: Array.isArray(t.questions) ? t.questions.length : 0,
+        startTime: t.startTime || null,
+        endTime: t.endTime || null,
+        isUpcoming: lifecycleStatus === 'upcoming',
+        lifecycleStatus,
+        latestAttempt: latest
+          ? {
+              _id: latest._id,
+              status: latest.status,
+              score: latest.score,
+              accuracy: latest.accuracy,
+              startedAt: latest.startedAt,
+              submittedAt: latest.submittedAt,
+            }
+          : null,
+      };
+    });
+
+    const submittedAttempts = attempts.filter((a) => a.status === 'submitted');
+
+    return res.json({
+      tests: enrichedTests,
+      recentAttempts: submittedAttempts,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load student tests', error: err.message });
+  }
+});
+
+/**
+ * GET /api/student/results
+ * Returns history of all submitted tests for the authenticated student.
+ */
+router.get('/results', async (req, res) => {
+  try {
+    const results = await TestAttempt.find({
+      studentId: req.user._id,
+      status: 'submitted',
+    })
+      .sort({ submittedAt: -1, createdAt: -1 })
+      .populate('testId', 'title exam testType totalMarks durationMinutes');
+
+    return res.json({ results });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load results history', error: err.message });
+  }
+});
+
+/**
+ * POST /api/student/tests/:testId/start
+ */
+router.post('/tests/:testId/start', async (req, res) => {
+  try {
+    const now = new Date();
+    const test = await Test.findOne({
+      _id: req.params.testId,
+      status: 'published',
+    }).populate('questions');
+
+    if (!test) {
+      return res.status(404).json({ message: 'Published test not found' });
+    }
+
+    if (test.startTime && new Date(test.startTime) > now) {
+      return res.status(403).json({ message: 'This test has not started yet' });
+    }
+    if (test.endTime && new Date(test.endTime) < now) {
+      return res.status(403).json({ message: 'This test window has ended' });
+    }
+
+    const existingAttempt = await TestAttempt.findOne({
+      testId: test._id,
+      studentId: req.user._id,
+    });
+
+    if (existingAttempt) {
+      return res.status(403).json({
+        message:
+          'You have already started or submitted this test. Re-attempting or resuming is not allowed.',
+      });
+    }
+
+    const attempt = await TestAttempt.create({
+      testId: test._id,
+      studentId: req.user._id,
+      status: 'in_progress',
+      answers: test.questions.map((q) => ({
+        questionId: q._id,
+        response: null,
+        status: 'not_visited',
+        timeSpentSeconds: 0,
+      })),
+      startedAt: new Date(),
+    });
+
+    const remainingSeconds = computeRemainingSeconds(test, attempt);
+
+    return res.json({
+      attempt,
+      test: {
+        _id: test._id,
+        title: test.title,
+        exam: test.exam,
+        testType: test.testType,
+        durationMinutes: test.durationMinutes,
+        totalMarks: test.totalMarks,
+        showResultImmediately: test.showResultImmediately,
+        questions: test.questions.map(sanitizeQuestionForExam),
+      },
+      remainingSeconds,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to start test', error: err.message });
+  }
+});
+
+/**
+ * PUT /api/student/attempts/:attemptId/answer
+ */
+router.put('/attempts/:attemptId/answer', async (req, res) => {
+  try {
+    const attempt = await TestAttempt.findOne({
+      _id: req.params.attemptId,
+      studentId: req.user._id,
+    }).populate('testId', 'durationMinutes');
+
+    if (!attempt) {
+      return res.status(404).json({ message: 'Attempt not found' });
+    }
+    if (attempt.status !== 'in_progress') {
+      return res.status(400).json({ message: 'Attempt is already submitted' });
+    }
+
+    const { questionId, response, status, timeSpentSeconds } = req.body;
+    const idx = attempt.answers.findIndex(
+      (a) => String(a.questionId) === String(questionId)
+    );
+
+    if (idx >= 0) {
+      if (response !== undefined) attempt.answers[idx].response = response;
+      if (status) attempt.answers[idx].status = status;
+      if (Number.isFinite(Number(timeSpentSeconds))) {
+        attempt.answers[idx].timeSpentSeconds = Math.max(Number(timeSpentSeconds), 0);
+      }
+    } else {
+      attempt.answers.push({
+        questionId,
+        response: response ?? null,
+        status: status || 'not_visited',
+        timeSpentSeconds: Number(timeSpentSeconds) || 0,
+      });
+    }
+
+    await attempt.save();
+    const remainingSeconds = computeRemainingSeconds(attempt.testId, attempt);
+    return res.json({ ok: true, remainingSeconds });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to save answer', error: err.message });
+  }
+});
+
+/**
+ * POST /api/student/attempts/:attemptId/warning
+ */
+router.post('/attempts/:attemptId/warning', async (req, res) => {
+  try {
+    const attempt = await TestAttempt.findOneAndUpdate(
+      { _id: req.params.attemptId, studentId: req.user._id, status: 'in_progress' },
+      { $inc: { tabSwitchWarnings: 1 } },
+      { new: true }
+    );
+    if (!attempt) {
+      return res.status(404).json({ message: 'Active attempt not found' });
+    }
+    return res.json({ tabSwitchWarnings: attempt.tabSwitchWarnings });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to log warning', error: err.message });
+  }
+});
+
+/**
+ * POST /api/student/attempts/:attemptId/submit
+ */
+router.post('/attempts/:attemptId/submit', async (req, res) => {
+  try {
+    const attempt = await TestAttempt.findOne({
+      _id: req.params.attemptId,
+      studentId: req.user._id,
+    });
+
+    if (!attempt) {
+      return res.status(404).json({ message: 'Attempt not found' });
+    }
+    if (attempt.status === 'submitted') {
+      return res.json({ attempt });
+    }
+
+    const test = await Test.findById(attempt.testId).populate('questions');
+    if (!test) {
+      return res.status(404).json({ message: 'Test not found' });
+    }
+
+    await finalizeAttemptSubmission(attempt, test, req.body?.answers);
+
+    return res.json({ attempt });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to submit test', error: err.message });
+  }
+});
+
+/**
+ * GET /api/student/attempts/:attemptId/result
+ */
+router.get('/attempts/:attemptId/result', async (req, res) => {
+  try {
+    const attempt = await TestAttempt.findOne({
+      _id: req.params.attemptId,
+      studentId: req.user._id,
+    });
+    if (!attempt) {
+      return res.status(404).json({ message: 'Attempt not found' });
+    }
+
+    const test = await Test.findById(attempt.testId).populate('questions');
+    if (!test) {
+      return res.status(404).json({ message: 'Test not found' });
+    }
+
+    const answerMap = new Map(
+      attempt.answers.map((a) => [String(a.questionId), a])
+    );
+
+    let negativeMarksLost = 0;
+    const review = test.questions.map((q) => {
+      const ans = answerMap.get(String(q._id));
+      const evaluation = evaluateResponse(q, ans?.response);
+      negativeMarksLost += evaluation.negativeLost;
+      return {
+        question: q,
+        response: ans?.response ?? null,
+        status: ans?.status || 'not_visited',
+        timeSpentSeconds: ans?.timeSpentSeconds || 0,
+        isCorrect: evaluation.isCorrect,
+        attempted: evaluation.attempted,
+        marksAwarded: evaluation.delta,
+      };
+    });
+
+    const leaderboard = await TestAttempt.find({
+      testId: test._id,
+      status: 'submitted',
+    })
+      .sort({ score: -1, accuracy: -1, submittedAt: 1 })
+      .limit(20)
+      .populate('studentId', 'name targetExam');
+
+    return res.json({
+      attempt,
+      test: {
+        _id: test._id,
+        title: test.title,
+        exam: test.exam,
+        totalMarks: test.totalMarks,
+        durationMinutes: test.durationMinutes,
+      },
+      negativeMarksLost,
+      review,
+      leaderboard,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load result', error: err.message });
+  }
+});
+
+module.exports = router;
