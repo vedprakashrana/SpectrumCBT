@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.railway.up.spectrum_cbt_production.twa",
+      "sha256_cert_fingerprints": [
+        "72:35:04:45:20:B4:7B:FB:BD:76:44:02:FD:7A:7D:54:C2:3B:7F:F9:A1:5F:08:54:A7:81:BE:2C:F8:05:9A:6B"
+      ]
+    }
+  }
+]

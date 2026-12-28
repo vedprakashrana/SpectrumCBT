@@ -52,11 +52,20 @@ app.get('/api/student/ping', protect, authorizeRoles('student', 'admin'), (req, 
   res.json({ message: 'Student access verified', user: req.user });
 });
 
+app.use(
+  '/.well-known',
+  express.static(path.join(__dirname, '../client/dist/.well-known'), { dotfiles: 'allow' })
+);
+
 const clientDistPath = path.join(__dirname, '..', 'client', 'dist');
 if (fs.existsSync(path.join(clientDistPath, 'index.html'))) {
   app.use(express.static(clientDistPath));
   app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
+    if (
+      req.path.startsWith('/api') ||
+      req.path.startsWith('/uploads') ||
+      req.path.startsWith('/.well-known')
+    ) {
       return next();
     }
     return res.sendFile(path.join(clientDistPath, 'index.html'));
