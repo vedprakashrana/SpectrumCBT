@@ -6,7 +6,7 @@ function getTransporter() {
 
   if (!user || !pass) {
     throw new Error(
-      'Email service is not configured. Please set EMAIL_USER and EMAIL_PASS in server environment variables.'
+      'Email service is not configured. Please set EMAIL_USER and EMAIL_PASS in server/.env.'
     );
   }
 
@@ -22,52 +22,15 @@ function getTransporter() {
   });
 }
 
-async function sendViaResend({ to, subject, html, text }) {
-  const fromEmail = process.env.RESEND_FROM || 'Spectrum CBT <onboarding@resend.dev>';
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: fromEmail,
-      to: [to],
-      subject,
-      html,
-      text,
-    }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.message || 'Resend email delivery failed');
-  }
-  return data;
-}
-
 async function sendEmail({ to, subject, html, text }) {
-  if (process.env.RESEND_API_KEY) {
-    return sendViaResend({ to, subject, html, text });
-  }
-
   const transporter = getTransporter();
-  try {
-    return await transporter.sendMail({
-      from: `"Spectrum CBT — Spectrum Career Institute" <${process.env.EMAIL_USER}>`,
-      to,
-      subject,
-      text,
-      html,
-    });
-  } catch (err) {
-    const msg = String(err?.message || '');
-    if (/timeout|ETIMEDOUT|ECONNREFUSED|ENETUNREACH/i.test(msg)) {
-      throw new Error(
-        'SMTP port (465/587) is blocked or timed out on this server. Set RESEND_API_KEY in Railway Variables (HTTPS email) or upgrade Railway plan for Gmail SMTP.'
-      );
-    }
-    throw err;
-  }
+  return transporter.sendMail({
+    from: `"Spectrum CBT — Spectrum Career Institute" <${process.env.EMAIL_USER}>`,
+    to,
+    subject,
+    text,
+    html,
+  });
 }
 
 async function sendOtpEmail({ to, name, otpCode }) {
