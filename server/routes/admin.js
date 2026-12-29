@@ -12,7 +12,7 @@ const PaymentOrder = require('../models/PaymentOrder');
 const SiteSettings = require('../models/SiteSettings');
 const TestAttempt = require('../models/TestAttempt');
 const { protect, authorizeRoles } = require('../middleware/auth');
-const { syncDefaultTestSeries } = require('../utils/testSeriesSync');
+const { syncDefaultTestSeries, enforceSeriesExclusivity } = require('../utils/testSeriesSync');
 const {
   generateQuestions,
   regenerateQuestion,
@@ -1924,8 +1924,9 @@ router.post('/test-series', async (req, res) => {
       createdBy: req.user._id,
     });
 
+    const exclusivity = await enforceSeriesExclusivity(created);
     const populated = await populateSeriesQuery(TestSeries.findById(created._id));
-    return res.status(201).json({ series: populated });
+    return res.status(201).json({ series: populated, ...exclusivity });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to create playlist', error: err.message });
   }
@@ -1975,14 +1976,19 @@ router.put('/test-series/:seriesId', async (req, res) => {
       updates.thumbnailUrl = String(thumbnailUrl || '').trim();
     }
 
-    const updated = await populateSeriesQuery(
-      TestSeries.findByIdAndUpdate(req.params.seriesId, { $set: updates }, { new: true })
+    const updatedDoc = await TestSeries.findByIdAndUpdate(
+      req.params.seriesId,
+      { $set: updates },
+      { new: true }
     );
 
-    if (!updated) {
+    if (!updatedDoc) {
       return res.status(404).json({ message: 'Playlist not found' });
     }
-    return res.json({ series: updated });
+
+    const exclusivity = await enforceSeriesExclusivity(updatedDoc);
+    const updated = await populateSeriesQuery(TestSeries.findById(updatedDoc._id));
+    return res.json({ series: updated, ...exclusivity });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to update playlist', error: err.message });
   }

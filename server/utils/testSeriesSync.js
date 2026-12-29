@@ -108,4 +108,58 @@ async function syncDefaultTestSeries({ onlyIfEmpty = true } = {}) {
   return { created, assigned };
 }
 
-module.exports = { syncDefaultTestSeries };
+function isPaidSeries(series) {
+  return series?.accessType === 'PAID' || Number(series?.price || 0) > 0;
+}
+
+/**
+ * Ensures tests in `series.testIds` do not simultaneously exist in any opposite-type
+ * (FREE vs PAID) playlist. Returns { removedFromOppositeCount, removedFromSeriesTitles }.
+ */
+async function enforceSeriesExclusivity(series) {
+  if (!series || !Array.isArray(series.testIds) || series.testIds.length === 0) {
+    return { removedFromOppositeCount: 0, removedFromSeriesTitles: [] };
+  }
+
+  const ids = series.testIds.map((t) => (t?._id ? t._id : t));
+  const idStrings = new Set(ids.map((id) => String(id)));
+  const paid = isPaidSeries(series);
+
+  const oppositeFilter = paid
+    ? {
+        _id: { $ne: series._id },
+        accessType: { $ne: 'PAID' },
+        $or: [{ price: { $exists: false } }, { price: null }, { price: { $lte: 0 } }],
+        testIds: { $in: ids },
+      }
+    : {
+        _id: { $ne: series._id },
+        $or: [{ accessType: 'PAID' }, { price: { $gt: 0 } }],
+        testIds: { $in: ids },
+      };
+
+  const conflicting = await TestSeries.find(oppositeFilter).select('_id title testIds');
+  if (conflicting.length === 0) {
+    return { removedFromOppositeCount: 0, removedFromSeriesTitles: [] };
+  }
+
+  let removedFromOppositeCount = 0;
+  const removedFromSeriesTitles = [];
+
+  for (const other of conflicting) {
+    const overlapCount = (other.testIds || []).filter((tid) => idStrings.has(String(tid))).length;
+    if (overlapCount > 0) {
+      removedFromOppositeCount += overlapCount;
+      removedFromSeriesTitles.push(other.title);
+    }
+  }
+
+  await TestSeries.updateMany(
+    { _id: { $in: conflicting.map((c) => c._id) } },
+    { $pull: { testIds: { $in: ids } } }
+  );
+
+  return { removedFromOppositeCount, removedFromSeriesTitles };
+}
+
+module.exports = { syncDefaultTestSeries, enforceSeriesExclusivity, isPaidSeries };

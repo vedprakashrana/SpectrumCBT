@@ -43,6 +43,7 @@ export default function AdminTests() {
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const [resultsModal, setResultsModal] = useState(null);
   const [loadingResults, setLoadingResults] = useState(false);
@@ -331,15 +332,35 @@ export default function AdminTests() {
           method: 'POST',
           body: JSON.stringify(playlistForm),
         });
-        setSeriesList((prev) => [...prev, data.series]);
+        if (data.removedFromOppositeCount > 0) {
+          const targetLabel = playlistForm.accessType === 'PAID' ? 'Free' : 'Paid';
+          setNotice(
+            `Removed ${data.removedFromOppositeCount} test(s) from ${targetLabel} playlists (${(
+              data.removedFromSeriesTitles || []
+            ).join(', ')}) to keep Paid & Free separate.`
+          );
+          await loadData();
+        } else {
+          setSeriesList((prev) => [...prev, data.series]);
+        }
       } else {
         const data = await apiRequest(`/admin/test-series/${playlistModal.series._id}`, {
           method: 'PUT',
           body: JSON.stringify(playlistForm),
         });
-        setSeriesList((prev) =>
-          prev.map((s) => (s._id === data.series._id ? data.series : s))
-        );
+        if (data.removedFromOppositeCount > 0) {
+          const targetLabel = playlistForm.accessType === 'PAID' ? 'Free' : 'Paid';
+          setNotice(
+            `Removed ${data.removedFromOppositeCount} test(s) from ${targetLabel} playlists (${(
+              data.removedFromSeriesTitles || []
+            ).join(', ')}) to keep Paid & Free separate.`
+          );
+          await loadData();
+        } else {
+          setSeriesList((prev) =>
+            prev.map((s) => (s._id === data.series._id ? data.series : s))
+          );
+        }
       }
       setPlaylistModal(null);
     } catch (err) {
@@ -431,9 +452,21 @@ export default function AdminTests() {
         method: 'PUT',
         body: JSON.stringify({ testIds: selectedTestIds }),
       });
-      setSeriesList((prev) =>
-        prev.map((s) => (s._id === data.series._id ? data.series : s))
-      );
+      if (data.removedFromOppositeCount > 0) {
+        const isPaidTarget =
+          manageTestsSeries.accessType === 'PAID' || Number(manageTestsSeries.price || 0) > 0;
+        const removedFromLabel = isPaidTarget ? 'Free' : 'Paid';
+        setNotice(
+          `Removed ${data.removedFromOppositeCount} test(s) from ${removedFromLabel} playlists (${(
+            data.removedFromSeriesTitles || []
+          ).join(', ')}) to keep Paid & Free separate.`
+        );
+        await loadData();
+      } else {
+        setSeriesList((prev) =>
+          prev.map((s) => (s._id === data.series._id ? data.series : s))
+        );
+      }
       setManageTestsSeries(null);
     } catch (err) {
       setError(err.message || 'Failed to update playlist tests');
@@ -534,6 +567,19 @@ export default function AdminTests() {
       {error && (
         <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}
+        </div>
+      )}
+
+      {notice && (
+        <div className="mb-4 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice('')}
+            className="ml-3 rounded p-1 hover:bg-amber-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 
@@ -1552,6 +1598,15 @@ export default function AdminTests() {
                 )
                 .map((t) => {
                   const checked = selectedTestIds.includes(String(t._id));
+                  const targetIsPaid =
+                    manageTestsSeries.accessType === 'PAID' ||
+                    Number(manageTestsSeries.price || 0) > 0;
+                  const oppositePlaylist = seriesList.find(
+                    (s) =>
+                      String(s._id) !== String(manageTestsSeries._id) &&
+                      (s.accessType === 'PAID' || Number(s.price || 0) > 0) !== targetIsPaid &&
+                      (s.testIds || []).some((tid) => String(tid._id || tid) === String(t._id))
+                  );
                   return (
                     <label
                       key={t._id}
@@ -1580,6 +1635,11 @@ export default function AdminTests() {
                           <p className="text-[11px] text-slate-500">
                             {getExamLabel(t.exam)} • {t.testType} • {t.status}
                           </p>
+                          {oppositePlaylist && (
+                            <p className="mt-0.5 text-[10px] font-semibold text-amber-700">
+                              In {targetIsPaid ? 'Free' : 'Paid'} playlist "{oppositePlaylist.title}" — saving moves it here
+                            </p>
+                          )}
                         </div>
                       </div>
                       <span className="shrink-0 text-[11px] font-medium text-slate-500">
