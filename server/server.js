@@ -11,8 +11,10 @@ const paymentRoutes = require('./routes/payments');
 const UploadedImage = require('./models/UploadedImage');
 const { protect, authorizeRoles } = require('./middleware/auth');
 const { warnIfCloudinaryMissing } = require('./utils/cloudinary');
+const { warnIfRazorpayMisconfigured } = require('./utils/razorpayConfig');
 
 warnIfCloudinaryMissing();
+warnIfRazorpayMisconfigured();
 
 const app = express();
 
@@ -21,6 +23,12 @@ app.use(
     origin: process.env.CLIENT_URL || 'http://localhost:5173',
     credentials: true,
   })
+);
+// Raw body webhook route MUST be mounted before express.json() for accurate HMAC verification
+app.post(
+  '/api/payments/webhook',
+  express.raw({ type: 'application/json' }),
+  paymentRoutes.handleWebhook
 );
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));

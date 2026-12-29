@@ -179,7 +179,7 @@ export default function StudentTests() {
       }
 
       const rzp = new window.Razorpay({
-        key: orderData.keyId || import.meta.env.VITE_RAZORPAY_KEY_ID,
+        key: orderData.keyId,
         amount: orderData.amount,
         currency: orderData.currency,
         name: 'Spectrum Career Institute',
@@ -204,17 +204,9 @@ export default function StudentTests() {
                 seriesId: targetSeries._id,
               }),
             });
-            const refreshed = await apiRequest('/student/test-series').catch(() => null);
+            const refreshed = await apiRequest('/student/test-series');
             if (refreshed?.series) {
               setSeriesList(refreshed.series);
-            } else {
-              setSeriesList((prev) =>
-                prev.map((s) =>
-                  s._id === targetSeries._id
-                    ? { ...s, isEnrolled: true, hasPendingPayment: false }
-                    : s
-                )
-              );
             }
             setPaidModalSeries(null);
             setToast({
@@ -222,6 +214,20 @@ export default function StudentTests() {
               message: `Payment successful! "${targetSeries.title}" is now unlocked.`,
             });
           } catch (err) {
+            // If verify timed out (e.g. WebView network blip), poll backend entitlement once
+            const refreshed = await apiRequest('/student/test-series').catch(() => null);
+            const unlocked = refreshed?.series?.find(
+              (s) => s._id === targetSeries._id && s.isEnrolled
+            );
+            if (unlocked) {
+              setSeriesList(refreshed.series);
+              setPaidModalSeries(null);
+              setToast({
+                type: 'success',
+                message: `Payment confirmed! "${targetSeries.title}" is now unlocked.`,
+              });
+              return;
+            }
             const msg = err.message || 'Payment verification failed';
             setCheckoutError(msg);
             setToast({ type: 'error', message: msg });

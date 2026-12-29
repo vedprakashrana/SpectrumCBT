@@ -8,6 +8,7 @@ const PaymentOrder = require('../models/PaymentOrder');
 const SiteSettings = require('../models/SiteSettings');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const { CLOUDINARY_FOLDERS, uploadBufferToCloudinary } = require('../utils/cloudinary');
+const { getRazorpayEnv, timingSafeHexEqual } = require('../utils/razorpayConfig');
 
 const router = express.Router();
 
@@ -20,6 +21,98 @@ const uploadProof = multer({
     else cb(new Error('Only JPG, JPEG, PNG, and WEBP images (max 5 MB) are allowed'));
   },
 });
+
+/**
+ * Idempotently marks a PaymentOrder PAID and unlocks Enrollment + TestSeries.enrolledUsers.
+ */
+async function unlockSeriesForOrder(order, paymentId) {
+  if (!order) return null;
+
+  if (order.status !== 'PAID') {
+    order.status = 'PAID';
+    if (paymentId) {
+      order.razorpayPaymentId = paymentId;
+      order.utrOrTxnId = paymentId;
+    }
+    order.verifiedAt = new Date();
+    await order.save();
+  }
+
+  if (order.seriesId && order.userId) {
+    await Enrollment.findOneAndUpdate(
+      { userId: order.userId, seriesId: order.seriesId },
+      {
+        $set: {
+          paymentStatus: 'PAID',
+          enrolledAt: new Date(),
+        },
+      },
+      { upsert: true, new: true }
+    );
+    await TestSeries.updateOne(
+      { _id: order.seriesId },
+      { $addToSet: { enrolledUsers: order.userId } }
+    );
+  }
+
+  return order;
+}
+
+/**
+ * Raw-body Razorpay Webhook handler (mounted before express.json() in server.js).
+ * Handles payment.captured and order.paid idempotently.
+ */
+async function handleWebhook(req, res) {
+  try {
+    const { webhookSecret } = getRazorpayEnv();
+    if (!webhookSecret) {
+      return res.status(501).json({ message: 'Razorpay webhook secret not configured' });
+    }
+
+    const signature = req.headers['x-razorpay-signature'];
+    const rawBody = Buffer.isBuffer(req.body)
+      ? req.body
+      : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
+
+    const expectedSig = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(rawBody)
+      .digest('hex');
+
+    if (!timingSafeHexEqual(expectedSig, String(signature || ''))) {
+      return res.status(400).json({ message: 'Invalid webhook signature' });
+    }
+
+    const payload = JSON.parse(rawBody.toString('utf8'));
+    const event = payload?.event;
+
+    if (event === 'payment.captured' || event === 'order.paid') {
+      const paymentEntity = payload?.payload?.payment?.entity;
+      const orderEntity = payload?.payload?.order?.entity;
+      const razorpayOrderId = paymentEntity?.order_id || orderEntity?.id;
+      const razorpayPaymentId = paymentEntity?.id || '';
+      const paidAmountPaise = Number(paymentEntity?.amount || orderEntity?.amount_paid || 0);
+
+      if (razorpayOrderId) {
+        const order = await PaymentOrder.findOne({ razorpayOrderId });
+        if (order) {
+          if (order.amountPaise && paidAmountPaise && paidAmountPaise !== order.amountPaise) {
+            order.status = 'FAILED';
+            order.razorpayPaymentId = razorpayPaymentId;
+            order.rejectionReason = 'Webhook amount mismatch';
+            await order.save();
+            return res.status(400).json({ message: 'Webhook amount mismatch' });
+          }
+          await unlockSeriesForOrder(order, razorpayPaymentId);
+        }
+      }
+    }
+
+    return res.json({ received: true });
+  } catch (err) {
+    return res.status(500).json({ message: 'Webhook processing failed', error: err.message });
+  }
+}
 
 router.use(protect, authorizeRoles('student', 'admin'));
 
@@ -225,9 +318,9 @@ router.post('/razorpay/verify', async (req, res) => {
       .update(`${razorpay_order_id}|${razorpay_payment_id}`)
       .digest('hex');
 
-    if (expectedSig !== razorpay_signature) {
+    if (!timingSafeHexEqual(expectedSig, String(razorpay_signature || ''))) {
       await PaymentOrder.findOneAndUpdate(
-        { razorpayOrderId: razorpay_order_id, userId: req.user._id },
+        { razorpayOrderId: razorpay_order_id, userId: req.user._id, status: { $ne: 'PAID' } },
         {
           $set: {
             status: 'FAILED',
@@ -245,6 +338,12 @@ router.post('/razorpay/verify', async (req, res) => {
     });
     if (!order) {
       return res.status(404).json({ message: 'Payment order not found' });
+    }
+
+    // Idempotent check: if already PAID (e.g., via webhook or retry), return success without re-charging
+    if (order.status === 'PAID') {
+      await unlockSeriesForOrder(order, razorpay_payment_id);
+      return res.json({ verified: true, alreadyProcessed: true, order });
     }
 
     const targetSeriesId = order.seriesId || seriesId;
@@ -269,27 +368,7 @@ router.post('/razorpay/verify', async (req, res) => {
       return res.status(400).json({ message: 'Order amount mismatch' });
     }
 
-    order.status = 'PAID';
-    order.razorpayPaymentId = razorpay_payment_id;
-    order.utrOrTxnId = razorpay_payment_id;
-    order.verifiedAt = new Date();
-    await order.save();
-    if (targetSeriesId) {
-      await Enrollment.findOneAndUpdate(
-        { userId: req.user._id, seriesId: targetSeriesId },
-        {
-          $set: {
-            paymentStatus: 'PAID',
-            enrolledAt: new Date(),
-          },
-        },
-        { upsert: true, new: true }
-      );
-      await TestSeries.updateOne(
-        { _id: targetSeriesId },
-        { $addToSet: { enrolledUsers: req.user._id } }
-      );
-    }
+    await unlockSeriesForOrder(order, razorpay_payment_id);
 
     return res.json({ verified: true, order });
   } catch (err) {
@@ -297,4 +376,5 @@ router.post('/razorpay/verify', async (req, res) => {
   }
 });
 
+router.handleWebhook = handleWebhook;
 module.exports = router;
