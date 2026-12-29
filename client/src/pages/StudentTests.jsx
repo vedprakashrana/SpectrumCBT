@@ -236,7 +236,14 @@ export default function StudentTests() {
                       disabled
                       className="w-full cursor-not-allowed rounded-lg bg-slate-200 py-2.5 text-xs font-semibold text-slate-600"
                     >
-                      Starts on {t.startTime ? new Date(t.startTime).toLocaleDateString() : 'Schedule'}
+                      Starts on{' '}
+                      {t.startTime
+                        ? new Date(t.startTime).toLocaleDateString('en-IN', {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                          })
+                        : 'Schedule'}
                     </button>
                   ) : isAttempted ? (
                     <div className="flex flex-col gap-2 sm:flex-row">

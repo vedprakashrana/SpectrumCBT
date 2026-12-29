@@ -221,7 +221,17 @@ export default function StudentDashboard() {
                   <div className="mt-2.5">
                     {t.isUpcoming ? (
                       <span className="text-xs font-semibold text-amber-700">
-                        Starts {new Date(t.startTime).toLocaleString()}
+                        Starts{' '}
+                        {new Date(t.startTime).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                        ,{' '}
+                        {new Date(t.startTime).toLocaleTimeString('en-IN', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
                       </span>
                     ) : (
                       <div className="flex flex-wrap items-center gap-3">
