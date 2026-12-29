@@ -19,6 +19,9 @@ import {
   Image as ImageIcon,
   Users,
   Upload,
+  IndianRupee,
+  Check,
+  Ban,
 } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
 import { ADMIN_NAV_ITEMS } from '../constants/adminNav';
@@ -67,23 +70,57 @@ export default function AdminTests() {
   const [grantingAccess, setGrantingAccess] = useState(false);
   const [accessError, setAccessError] = useState('');
 
+  // Payments & Enrollments tab state
+  const [paymentOrders, setPaymentOrders] = useState([]);
+  const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
+  const [paymentFilter, setPaymentFilter] = useState('PENDING');
+  const [upiConfig, setUpiConfig] = useState({
+    upiId: '',
+    upiName: 'Spectrum Career Institute, Giridih',
+    upiQrUrl: '',
+  });
+  const [savingUpiConfig, setSavingUpiConfig] = useState(false);
+  const [uploadingQr, setUploadingQr] = useState(false);
+  const [proofLightboxUrl, setProofLightboxUrl] = useState('');
+  const [processingOrderId, setProcessingOrderId] = useState(null);
+
   const [manageTestsSeries, setManageTestsSeries] = useState(null); // series object
   const [selectedTestIds, setSelectedTestIds] = useState([]);
   const [testSearch, setTestSearch] = useState('');
   const [savingTests, setSavingTests] = useState(false);
   const [autoGrouping, setAutoGrouping] = useState(false);
 
+  const loadPayments = async (filterStatus = paymentFilter) => {
+    try {
+      const qs = filterStatus ? `?status=${filterStatus}` : '';
+      const data = await apiRequest(`/admin/payments${qs}`);
+      setPaymentOrders(data.orders || []);
+      setPendingPaymentsCount(data.pendingCount || 0);
+      if (data.config) setUpiConfig(data.config);
+    } catch (err) {
+      setError(err.message || 'Failed to load payment orders');
+    }
+  };
+
   const loadData = async () => {
     setLoading(true);
     setError('');
     try {
       const qs = statusFilter ? `?status=${statusFilter}` : '';
-      const [testsData, seriesData] = await Promise.all([
+      const [testsData, seriesData, paymentsData] = await Promise.all([
         apiRequest(`/admin/tests${qs}`),
         apiRequest('/admin/test-series'),
+        apiRequest(`/admin/payments${paymentFilter ? `?status=${paymentFilter}` : ''}`).catch(
+          () => null
+        ),
       ]);
       setTests(testsData.tests || []);
       setSeriesList(seriesData.series || []);
+      if (paymentsData) {
+        setPaymentOrders(paymentsData.orders || []);
+        setPendingPaymentsCount(paymentsData.pendingCount || 0);
+        if (paymentsData.config) setUpiConfig(paymentsData.config);
+      }
     } catch (err) {
       setError(err.message || 'Failed to load tests');
     } finally {
@@ -94,6 +131,12 @@ export default function AdminTests() {
   useEffect(() => {
     loadData();
   }, [statusFilter]);
+
+  useEffect(() => {
+    if (viewMode === 'payments') {
+      loadPayments(paymentFilter);
+    }
+  }, [paymentFilter, viewMode]);
 
   useEffect(() => {
     const resultsId = searchParams.get('results');
@@ -412,6 +455,76 @@ export default function AdminTests() {
     }
   };
 
+  const handleQrUpload = async (file) => {
+    if (!file) return;
+    setUploadingQr(true);
+    setError('');
+    try {
+      const token = getStoredToken();
+      const formData = new FormData();
+      formData.append('image', file);
+      const res = await fetch(`${API_BASE_URL}/admin/upload-image`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'QR upload failed');
+      setUpiConfig((prev) => ({ ...prev, upiQrUrl: data.imageUrl || '' }));
+    } catch (err) {
+      setError(err.message || 'Failed to upload QR image');
+    } finally {
+      setUploadingQr(false);
+    }
+  };
+
+  const handleSaveUpiConfig = async (e) => {
+    e.preventDefault();
+    setSavingUpiConfig(true);
+    setError('');
+    try {
+      await apiRequest('/admin/payments/config', {
+        method: 'PUT',
+        body: JSON.stringify(upiConfig),
+      });
+    } catch (err) {
+      setError(err.message || 'Failed to save UPI settings');
+    } finally {
+      setSavingUpiConfig(false);
+    }
+  };
+
+  const handleApproveOrder = async (orderId) => {
+    setProcessingOrderId(orderId);
+    setError('');
+    try {
+      await apiRequest(`/admin/payments/${orderId}/approve`, { method: 'POST' });
+      await Promise.all([loadPayments(paymentFilter), loadData()]);
+    } catch (err) {
+      setError(err.message || 'Failed to approve payment');
+    } finally {
+      setProcessingOrderId(null);
+    }
+  };
+
+  const handleRejectOrder = async (orderId) => {
+    const reason = window.prompt('Optional rejection reason (shown to student):', 'Invalid UTR or screenshot');
+    if (reason === null) return;
+    setProcessingOrderId(orderId);
+    setError('');
+    try {
+      await apiRequest(`/admin/payments/${orderId}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+      await loadPayments(paymentFilter);
+    } catch (err) {
+      setError(err.message || 'Failed to reject payment');
+    } finally {
+      setProcessingOrderId(null);
+    }
+  };
+
   return (
     <DashboardLayout
       title="Test Manager"
@@ -450,6 +563,29 @@ export default function AdminTests() {
           >
             <ListChecks className="h-3.5 w-3.5" />
             All Tests ({tests.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('payments')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
+              viewMode === 'payments'
+                ? 'bg-gradient-to-r from-blue-600 to-cyan-600 text-white'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <IndianRupee className="h-3.5 w-3.5" />
+            Payments & Enrollments
+            {pendingPaymentsCount > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                  viewMode === 'payments'
+                    ? 'bg-white text-blue-700'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {pendingPaymentsCount}
+              </span>
+            )}
           </button>
         </div>
 
@@ -836,6 +972,246 @@ export default function AdminTests() {
             </div>
           </div>
         </>
+      )}
+
+      {viewMode === 'payments' && (
+        <div className="space-y-6">
+          {/* UPI Payment Settings */}
+          <form
+            onSubmit={handleSaveUpiConfig}
+            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+          >
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  UPI Payment Settings (Shown in Student Checkout)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Configure your official UPI ID and QR image for paid test series.
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={savingUpiConfig || uploadingQr}
+                className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {savingUpiConfig ? 'Saving...' : 'Save UPI Settings'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">UPI ID</label>
+                <input
+                  type="text"
+                  value={upiConfig.upiId}
+                  onChange={(e) => setUpiConfig({ ...upiConfig, upiId: e.target.value })}
+                  placeholder="e.g., spectrum@upi"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Display / Institute Name
+                </label>
+                <input
+                  type="text"
+                  value={upiConfig.upiName}
+                  onChange={(e) => setUpiConfig({ ...upiConfig, upiName: e.target.value })}
+                  placeholder="Spectrum Career Institute, Giridih"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Custom UPI QR Image (Optional)
+                </label>
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                    <Upload className="h-3.5 w-3.5 text-blue-600" />
+                    {uploadingQr ? 'Uploading...' : upiConfig.upiQrUrl ? 'Replace QR' : 'Upload QR'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={uploadingQr}
+                      onChange={(e) => handleQrUpload(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                  </label>
+                  {upiConfig.upiQrUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setProofLightboxUrl(upiConfig.upiQrUrl)}
+                      className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700"
+                    >
+                      Preview QR
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </form>
+
+          {/* Payment Requests Filter & Table */}
+          <div className="space-y-4">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+              {[
+                { label: `Pending (${pendingPaymentsCount})`, value: 'PENDING' },
+                { label: 'Approved', value: 'APPROVED' },
+                { label: 'Rejected', value: 'REJECTED' },
+                { label: 'Paid (Razorpay)', value: 'PAID' },
+                { label: 'All', value: '' },
+              ].map((tab) => (
+                <button
+                  key={tab.label}
+                  type="button"
+                  onClick={() => setPaymentFilter(tab.value)}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                    paymentFilter === tab.value
+                      ? 'bg-gradient-to-r from-blue-600 to-cyan-600 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3">Student</th>
+                      <th className="px-5 py-3">Test Series</th>
+                      <th className="px-5 py-3">Amount & UTR</th>
+                      <th className="px-5 py-3">Proof</th>
+                      <th className="px-5 py-3">Status</th>
+                      <th className="px-5 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {paymentOrders.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-5 py-10 text-center text-sm text-slate-500">
+                          No payment requests in this category.
+                        </td>
+                      </tr>
+                    ) : (
+                      paymentOrders.map((order) => (
+                        <tr key={order._id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3.5">
+                            <p className="font-semibold text-slate-900">
+                              {order.userId?.name || 'Student'}
+                            </p>
+                            <p className="text-xs text-slate-500">{order.userId?.email}</p>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <p className="font-semibold text-slate-800">
+                              {order.seriesId?.title || 'Deleted Series'}
+                            </p>
+                            <p className="text-xs text-slate-500">
+                              {new Date(order.createdAt).toLocaleString('en-IN')}
+                            </p>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <p className="font-bold text-slate-900">₹{order.amount}</p>
+                            <p className="font-mono text-xs text-slate-600">
+                              {order.utrOrTxnId || '—'}
+                            </p>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            {order.proofUrl ? (
+                              <button
+                                type="button"
+                                onClick={() => setProofLightboxUrl(order.proofUrl)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                              >
+                                <ImageIcon className="h-3.5 w-3.5" />
+                                View Proof
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-400">No screenshot</span>
+                            )}
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <span
+                              className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                                order.status === 'APPROVED' || order.status === 'PAID'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : order.status === 'REJECTED'
+                                    ? 'bg-red-50 text-red-700'
+                                    : 'bg-amber-50 text-amber-700'
+                              }`}
+                            >
+                              {order.status}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5 text-right">
+                            {order.status === 'PENDING' ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={processingOrderId === order._id}
+                                  onClick={() => handleApproveOrder(order._id)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={processingOrderId === order._id}
+                                  onClick={() => handleRejectOrder(order._id)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                                >
+                                  <Ban className="h-3.5 w-3.5" />
+                                  Reject
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400">
+                                {order.verifiedAt
+                                  ? new Date(order.verifiedAt).toLocaleDateString('en-IN')
+                                  : 'Processed'}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Payment Screenshot Lightbox */}
+      {proofLightboxUrl && (
+        <div
+          onClick={() => setProofLightboxUrl('')}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-h-[90vh] max-w-2xl overflow-hidden rounded-2xl bg-white p-3 shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setProofLightboxUrl('')}
+              className="absolute right-3 top-3 rounded-full bg-slate-900/75 p-1.5 text-white hover:bg-slate-900"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <img
+              src={proofLightboxUrl}
+              alt="Payment proof"
+              className="max-h-[82vh] w-auto rounded-xl object-contain"
+            />
+          </div>
+        </div>
       )}
 
       {/* Create / Edit Playlist Modal */}

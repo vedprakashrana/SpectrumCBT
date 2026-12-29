@@ -2,6 +2,7 @@ const express = require('express');
 const Test = require('../models/Test');
 const TestSeries = require('../models/TestSeries');
 const Enrollment = require('../models/Enrollment');
+const PaymentOrder = require('../models/PaymentOrder');
 const TestAttempt = require('../models/TestAttempt');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const { classifyTestStatus } = require('../utils/testStatus');
@@ -344,7 +345,7 @@ router.get('/test-series', async (req, res) => {
     await syncDefaultTestSeries({ onlyIfEmpty: true });
 
     const now = new Date();
-    const [seriesList, tests, attempts, enrollments] = await Promise.all([
+    const [seriesList, tests, attempts, enrollments, paymentOrders] = await Promise.all([
       TestSeries.find({ isPublished: true }).sort({ createdAt: 1 }),
       Test.find({
         status: 'published',
@@ -355,9 +356,24 @@ router.get('/test-series', async (req, res) => {
         .sort({ createdAt: -1 })
         .populate('testId', 'title exam totalMarks durationMinutes'),
       Enrollment.find({ userId: req.user._id }).select('seriesId'),
+      PaymentOrder.find({ userId: req.user._id }).sort({ createdAt: -1 }),
     ]);
 
     const enrolledSeriesIds = new Set(enrollments.map((e) => String(e.seriesId)));
+    const latestOrderBySeries = new Map();
+    for (const po of paymentOrders) {
+      const sid = String(po.seriesId);
+      if (!latestOrderBySeries.has(sid)) {
+        latestOrderBySeries.set(sid, {
+          _id: po._id,
+          status: po.status,
+          method: po.method,
+          utrOrTxnId: po.utrOrTxnId,
+          rejectionReason: po.rejectionReason || '',
+          createdAt: po.createdAt,
+        });
+      }
+    }
 
     for (const att of attempts) {
       if (att.status === 'in_progress' && att.testId) {
@@ -383,6 +399,8 @@ router.get('/test-series', async (req, res) => {
         enrolledSeriesIds.has(String(s._id)) ||
         (s.enrolledUsers || []).some((u) => String(u) === String(req.user._id));
 
+      const latestPaymentOrder = latestOrderBySeries.get(String(s._id)) || null;
+
       return {
         _id: s._id,
         title: s.title,
@@ -395,6 +413,8 @@ router.get('/test-series', async (req, res) => {
         originalPrice: Number(s.originalPrice || 0),
         thumbnailUrl: s.thumbnailUrl || '',
         isEnrolled,
+        hasPendingPayment: latestPaymentOrder?.status === 'PENDING',
+        latestPaymentOrder,
         tests: orderedTests,
       };
     });

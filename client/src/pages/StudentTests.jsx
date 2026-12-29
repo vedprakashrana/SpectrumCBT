@@ -14,10 +14,14 @@ import {
   CheckCircle2,
   X,
   Sparkles,
+  Copy,
+  Check,
+  Upload,
+  CreditCard,
 } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
 import { STUDENT_NAV_ITEMS } from '../constants/studentNav';
-import { apiRequest } from '../services/api';
+import { apiRequest, getStoredToken, API_BASE_URL } from '../services/api';
 import { getExamBadgeClass, getExamLabel } from '../utils/examBadge';
 
 function formatCooldown(nextReattemptAt) {
@@ -56,6 +60,156 @@ export default function StudentTests() {
   const [error, setError] = useState('');
   const [enrollingId, setEnrollingId] = useState(null);
   const [paidModalSeries, setPaidModalSeries] = useState(null);
+  const [paymentConfig, setPaymentConfig] = useState({
+    upiId: '',
+    upiName: 'Spectrum Career Institute, Giridih',
+    upiQrUrl: '',
+    razorpayEnabled: false,
+    razorpayKeyId: '',
+  });
+  const [copiedUpi, setCopiedUpi] = useState(false);
+  const [utrInput, setUtrInput] = useState('');
+  const [proofUrl, setProofUrl] = useState('');
+  const [uploadingProof, setUploadingProof] = useState(false);
+  const [submittingProof, setSubmittingProof] = useState(false);
+  const [checkoutError, setCheckoutError] = useState('');
+  const [razorpayLoading, setRazorpayLoading] = useState(false);
+
+  const openCheckoutModal = (series) => {
+    setPaidModalSeries(series);
+    setUtrInput('');
+    setProofUrl('');
+    setCheckoutError('');
+    setCopiedUpi(false);
+  };
+
+  const handleCopyUpi = () => {
+    if (!paymentConfig.upiId) return;
+    navigator.clipboard?.writeText(paymentConfig.upiId);
+    setCopiedUpi(true);
+    setTimeout(() => setCopiedUpi(false), 2000);
+  };
+
+  const handleUploadProof = async (file) => {
+    if (!file) return;
+    setUploadingProof(true);
+    setCheckoutError('');
+    try {
+      const token = getStoredToken();
+      const formData = new FormData();
+      formData.append('image', file);
+      const res = await fetch(`${API_BASE_URL}/payments/upload-proof`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Screenshot upload failed');
+      setProofUrl(data.proofUrl || '');
+    } catch (err) {
+      setCheckoutError(err.message || 'Failed to upload screenshot');
+    } finally {
+      setUploadingProof(false);
+    }
+  };
+
+  const handleSubmitManualProof = async (e) => {
+    e.preventDefault();
+    if (!paidModalSeries || submittingProof) return;
+    if (!utrInput.trim()) {
+      setCheckoutError('Please enter your UTR / Transaction ID.');
+      return;
+    }
+    if (!proofUrl) {
+      setCheckoutError('Please upload your payment screenshot.');
+      return;
+    }
+    setSubmittingProof(true);
+    setCheckoutError('');
+    try {
+      const data = await apiRequest('/payments/manual', {
+        method: 'POST',
+        body: JSON.stringify({
+          seriesId: paidModalSeries._id,
+          utrOrTxnId: utrInput.trim(),
+          proofUrl,
+        }),
+      });
+      setSeriesList((prev) =>
+        prev.map((s) =>
+          s._id === paidModalSeries._id
+            ? {
+                ...s,
+                hasPendingPayment: true,
+                latestPaymentOrder: data.order,
+              }
+            : s
+        )
+      );
+      setPaidModalSeries(null);
+    } catch (err) {
+      setCheckoutError(err.message || 'Failed to submit payment proof');
+    } finally {
+      setSubmittingProof(false);
+    }
+  };
+
+  const handleRazorpayPay = async () => {
+    if (!paidModalSeries || razorpayLoading) return;
+    setRazorpayLoading(true);
+    setCheckoutError('');
+    try {
+      const orderData = await apiRequest('/payments/razorpay/create-order', {
+        method: 'POST',
+        body: JSON.stringify({ seriesId: paidModalSeries._id }),
+      });
+
+      if (!window.Razorpay) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+          script.onload = resolve;
+          script.onerror = () => reject(new Error('Failed to load Razorpay SDK'));
+          document.body.appendChild(script);
+        });
+      }
+
+      const rzp = new window.Razorpay({
+        key: orderData.keyId,
+        amount: orderData.amount,
+        currency: orderData.currency,
+        name: 'Spectrum CBT',
+        description: paidModalSeries.title,
+        order_id: orderData.orderId,
+        handler: async (response) => {
+          try {
+            await apiRequest('/payments/razorpay/verify', {
+              method: 'POST',
+              body: JSON.stringify({
+                ...response,
+                seriesId: paidModalSeries._id,
+              }),
+            });
+            setSeriesList((prev) =>
+              prev.map((s) =>
+                s._id === paidModalSeries._id
+                  ? { ...s, isEnrolled: true, hasPendingPayment: false }
+                  : s
+              )
+            );
+            setPaidModalSeries(null);
+          } catch (err) {
+            setCheckoutError(err.message || 'Payment verification failed');
+          }
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      setCheckoutError(err.message || 'Unable to start Razorpay checkout');
+    } finally {
+      setRazorpayLoading(false);
+    }
+  };
 
   const handleEnrollFree = async (series) => {
     if (enrollingId) return;
@@ -75,9 +229,14 @@ export default function StudentTests() {
 
   useEffect(() => {
     let active = true;
-    apiRequest('/student/test-series')
-      .then((data) => {
-        if (active) setSeriesList(data.series || []);
+    Promise.all([
+      apiRequest('/student/test-series'),
+      apiRequest('/payments/config').catch(() => null),
+    ])
+      .then(([seriesData, cfgData]) => {
+        if (!active) return;
+        setSeriesList(seriesData.series || []);
+        if (cfgData) setPaymentConfig(cfgData);
       })
       .catch((err) => {
         if (active) setError(err.message || 'Failed to load test series');
@@ -327,12 +486,13 @@ export default function StudentTests() {
             {visibleSeriesCards.map((series) => {
               const isPaid = series.accessType === 'PAID';
               const isEnrolled = Boolean(series.isEnrolled);
+              const isPending = Boolean(series.hasPendingPayment);
               const handleCardAction = () => {
                 if (isEnrolled) {
                   setSelectedSeriesId(series._id);
-                } else if (isPaid) {
-                  setPaidModalSeries(series);
-                } else {
+                } else if (isPaid && !isPending) {
+                  openCheckoutModal(series);
+                } else if (!isPaid) {
                   handleEnrollFree(series);
                 }
               };
@@ -342,10 +502,10 @@ export default function StudentTests() {
                 key={series._id}
                 onClick={() => {
                   if (isEnrolled) setSelectedSeriesId(series._id);
-                  else if (isPaid) setPaidModalSeries(series);
+                  else if (isPaid && !isPending) openCheckoutModal(series);
                 }}
                 className={`group flex flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition-all hover:border-blue-300 hover:shadow-md ${
-                  isEnrolled || isPaid ? 'cursor-pointer' : ''
+                  isEnrolled || (isPaid && !isPending) ? 'cursor-pointer' : ''
                 }`}
               >
                 {/* 16:9 Thumbnail */}
@@ -367,12 +527,17 @@ export default function StudentTests() {
 
                   {/* Pricing / Enrollment Pill overlay */}
                   <div className="absolute right-3 top-3 flex items-center gap-1.5">
-                    {isEnrolled && (
+                    {isEnrolled ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600/95 px-2.5 py-0.5 text-[11px] font-bold text-white shadow-sm">
                         <CheckCircle2 className="h-3 w-3" />
                         Enrolled
                       </span>
-                    )}
+                    ) : isPending ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/95 px-2.5 py-0.5 text-[11px] font-bold text-white shadow-sm">
+                        <Clock className="h-3 w-3" />
+                        Verification Pending
+                      </span>
+                    ) : null}
                     {isPaid ? (
                       <span className="rounded-full bg-slate-900/90 px-2.5 py-0.5 text-[11px] font-bold text-white shadow-sm">
                         ₹{series.price || 0}
@@ -476,18 +641,34 @@ export default function StudentTests() {
                       Enrolled • Open Series
                       <ChevronRight className="h-4 w-4" />
                     </button>
-                  ) : isPaid ? (
+                  ) : isPending ? (
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCardAction();
-                      }}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-600 py-2.5 text-xs font-bold text-white transition hover:from-blue-700 hover:to-cyan-700"
+                      disabled
+                      className="flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-lg bg-amber-100 py-2.5 text-xs font-bold text-amber-800"
                     >
-                      <Lock className="h-3.5 w-3.5" />
-                      Buy / Enroll Now — ₹{series.price || 0}
+                      <Clock className="h-3.5 w-3.5" />
+                      Verification Pending
                     </button>
+                  ) : isPaid ? (
+                    <div className="space-y-1.5">
+                      {series.latestPaymentOrder?.status === 'REJECTED' && (
+                        <p className="text-center text-[11px] font-medium text-red-600">
+                          Previous proof rejected: {series.latestPaymentOrder.rejectionReason}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCardAction();
+                        }}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-600 py-2.5 text-xs font-bold text-white transition hover:from-blue-700 hover:to-cyan-700"
+                      >
+                        <Lock className="h-3.5 w-3.5" />
+                        Buy / Enroll Now — ₹{series.price || 0}
+                      </button>
+                    </div>
                   ) : (
                     <button
                       type="button"
@@ -647,14 +828,16 @@ export default function StudentTests() {
         </div>
       )}
 
-      {/* Paid Test Series Unlock Modal */}
+      {/* Paid Test Series Checkout Modal */}
       {paidModalSeries && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2 text-slate-900">
-                <Lock className="h-5 w-5 text-blue-600" />
-                <h2 className="text-base font-bold">Unlock Paid Test Series</h2>
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Enroll in Paid Test Series
+                </h2>
+                <p className="text-xs text-slate-500">{paidModalSeries.title}</p>
               </div>
               <button
                 type="button"
@@ -665,35 +848,169 @@ export default function StudentTests() {
               </button>
             </div>
 
-            <div className="space-y-3">
-              <p className="text-sm font-bold text-slate-900">{paidModalSeries.title}</p>
+            {checkoutError && (
+              <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {checkoutError}
+              </div>
+            )}
+
+            <div className="mb-4 flex items-center justify-between rounded-xl border border-blue-100 bg-blue-50/70 px-4 py-3">
+              <span className="text-xs font-semibold text-slate-700">Total Payable</span>
               <div className="flex items-baseline gap-2">
-                <span className="text-2xl font-extrabold text-blue-700">
+                <span className="text-xl font-extrabold text-blue-700">
                   ₹{paidModalSeries.price || 0}
                 </span>
                 {paidModalSeries.originalPrice > (paidModalSeries.price || 0) && (
-                  <span className="text-sm text-slate-400 line-through">
+                  <span className="text-xs text-slate-400 line-through">
                     ₹{paidModalSeries.originalPrice}
                   </span>
                 )}
               </div>
-              <p className="rounded-xl border border-blue-100 bg-blue-50/70 p-3 text-xs leading-relaxed text-slate-700">
-                To unlock this test series, please complete fee payment at{' '}
-                <strong>Spectrum Career Institute, Giridih</strong> or share your registered
-                email with the faculty/admin team. Once approved, this series will unlock
-                automatically in your portal.
-              </p>
             </div>
 
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setPaidModalSeries(null)}
-                className="rounded-xl bg-slate-900 px-5 py-2 text-xs font-bold text-white hover:bg-slate-800"
-              >
-                Got it
-              </button>
+            {/* Optional Razorpay Online Payment */}
+            {paymentConfig.razorpayEnabled && (
+              <div className="mb-5">
+                <button
+                  type="button"
+                  disabled={razorpayLoading}
+                  onClick={handleRazorpayPay}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-60"
+                >
+                  <CreditCard className="h-4 w-4 text-cyan-300" />
+                  {razorpayLoading
+                    ? 'Starting Razorpay...'
+                    : `Pay Online (Razorpay) — ₹${paidModalSeries.price || 0}`}
+                </button>
+                <div className="my-3 flex items-center gap-2 text-[11px] font-semibold uppercase text-slate-400">
+                  <div className="h-px flex-1 bg-slate-200" />
+                  OR Pay via UPI QR
+                  <div className="h-px flex-1 bg-slate-200" />
+                </div>
+              </div>
+            )}
+
+            {/* UPI QR + UPI ID Box */}
+            <div className="mb-5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-center">
+              {paymentConfig.upiQrUrl ? (
+                <img
+                  src={paymentConfig.upiQrUrl}
+                  alt="UPI QR Code"
+                  className="mx-auto mb-3 h-44 w-44 rounded-xl border border-slate-200 bg-white object-contain p-1.5"
+                />
+              ) : paymentConfig.upiId ? (
+                <img
+                  src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(
+                    `upi://pay?pa=${paymentConfig.upiId}&pn=${paymentConfig.upiName}&am=${
+                      paidModalSeries.price || 0
+                    }&cu=INR`
+                  )}`}
+                  alt="UPI QR Code"
+                  className="mx-auto mb-3 h-44 w-44 rounded-xl border border-slate-200 bg-white p-2"
+                />
+              ) : (
+                <p className="mb-2 text-xs text-slate-500">
+                  Pay at <strong>{paymentConfig.upiName}</strong> or ask Admin for UPI details.
+                </p>
+              )}
+
+              {paymentConfig.upiId && (
+                <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs">
+                  <span className="font-mono font-semibold text-slate-800">
+                    {paymentConfig.upiId}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyUpi}
+                    className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100"
+                  >
+                    {copiedUpi ? (
+                      <>
+                        <Check className="h-3 w-3" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        Copy
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
+
+            {/* Manual Payment Proof Form */}
+            <form onSubmit={handleSubmitManualProof} className="space-y-3.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  UTR / Transaction ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={utrInput}
+                  onChange={(e) => setUtrInput(e.target.value)}
+                  placeholder="e.g., 436128945102"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Upload Payment Screenshot
+                </label>
+                {proofUrl ? (
+                  <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2">
+                    <img
+                      src={proofUrl}
+                      alt="Payment screenshot preview"
+                      className="mx-auto max-h-44 rounded-lg object-contain"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setProofUrl('')}
+                      className="mt-2 w-full rounded-lg border border-red-200 bg-red-50 py-1 text-xs font-semibold text-red-700 hover:bg-red-100"
+                    >
+                      Remove Screenshot
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-center transition hover:border-blue-400 hover:bg-blue-50/40">
+                    <Upload className="mb-1 h-5 w-5 text-blue-600" />
+                    <span className="text-xs font-semibold text-slate-700">
+                      {uploadingProof
+                        ? 'Uploading screenshot...'
+                        : 'Click to upload UPI payment screenshot'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={uploadingProof}
+                      onChange={(e) => handleUploadProof(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPaidModalSeries(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingProof || uploadingProof}
+                  className="rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 px-5 py-2 text-xs font-bold text-white hover:from-blue-700 hover:to-cyan-700 disabled:opacity-60"
+                >
+                  {submittingProof ? 'Submitting...' : 'Submit Payment Proof'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

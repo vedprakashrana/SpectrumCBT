@@ -7,6 +7,7 @@ const connectDB = require('./config/db');
 const authRoutes = require('./routes/auth');
 const adminRoutes = require('./routes/admin');
 const studentRoutes = require('./routes/student');
+const paymentRoutes = require('./routes/payments');
 const UploadedImage = require('./models/UploadedImage');
 const { protect, authorizeRoles } = require('./middleware/auth');
 
@@ -43,6 +44,7 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/student', studentRoutes);
+app.use('/api/payments', paymentRoutes);
 
 app.get('/api/admin/ping', protect, authorizeRoles('admin'), (req, res) => {
   res.json({ message: 'Admin access verified', user: req.user });

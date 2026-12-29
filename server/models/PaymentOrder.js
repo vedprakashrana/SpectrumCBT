@@ -1,0 +1,75 @@
+const mongoose = require('mongoose');
+
+const paymentOrderSchema = new mongoose.Schema(
+  {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
+    seriesId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'TestSeries',
+      required: true,
+      index: true,
+    },
+    amount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+    currency: {
+      type: String,
+      default: 'INR',
+    },
+    method: {
+      type: String,
+      enum: ['UPI_MANUAL', 'RAZORPAY', 'ADMIN_GRANT'],
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ['PENDING', 'APPROVED', 'REJECTED', 'PAID'],
+      default: 'PENDING',
+      index: true,
+    },
+    utrOrTxnId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    proofUrl: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    razorpayOrderId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    razorpayPaymentId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    rejectionReason: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    verifiedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    verifiedAt: {
+      type: Date,
+      default: null,
+    },
+  },
+  { timestamps: true }
+);
+
+module.exports = mongoose.model('PaymentOrder', paymentOrderSchema);

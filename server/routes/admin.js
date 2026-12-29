@@ -8,6 +8,8 @@ const Question = require('../models/Question');
 const Test = require('../models/Test');
 const TestSeries = require('../models/TestSeries');
 const Enrollment = require('../models/Enrollment');
+const PaymentOrder = require('../models/PaymentOrder');
+const SiteSettings = require('../models/SiteSettings');
 const TestAttempt = require('../models/TestAttempt');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const { syncDefaultTestSeries } = require('../utils/testSeriesSync');
@@ -2141,6 +2143,145 @@ router.delete('/test-series/:seriesId', async (req, res) => {
     return res.json({ message: 'Playlist deleted', deletedId: deleted._id });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to delete playlist', error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Payments & Enrollment Verification
+// ---------------------------------------------------------------------------
+
+/**
+ * GET /api/admin/payments
+ * Lists payment orders (optionally filtered by ?status=PENDING|APPROVED|REJECTED|PAID)
+ */
+router.get('/payments', async (req, res) => {
+  try {
+    const filter = {};
+    if (req.query.status && ['PENDING', 'APPROVED', 'REJECTED', 'PAID'].includes(req.query.status)) {
+      filter.status = req.query.status;
+    }
+
+    const [orders, settings, pendingCount] = await Promise.all([
+      PaymentOrder.find(filter)
+        .sort({ createdAt: -1 })
+        .populate('userId', 'name email targetExam')
+        .populate('seriesId', 'title exam price'),
+      SiteSettings.findOne({ key: 'payment_config' }),
+      PaymentOrder.countDocuments({ status: 'PENDING' }),
+    ]);
+
+    return res.json({
+      orders,
+      pendingCount,
+      config: {
+        upiId: settings?.upiId || process.env.UPI_ID || '',
+        upiName:
+          settings?.upiName ||
+          process.env.UPI_NAME ||
+          'Spectrum Career Institute, Giridih',
+        upiQrUrl: settings?.upiQrUrl || process.env.UPI_QR_URL || '',
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load payments', error: err.message });
+  }
+});
+
+/**
+ * PUT /api/admin/payments/config
+ * Saves UPI ID, UPI Name, and QR Code URL (Cloudinary).
+ */
+router.put('/payments/config', async (req, res) => {
+  try {
+    const { upiId, upiName, upiQrUrl } = req.body;
+    if (upiQrUrl && String(upiQrUrl).trim().startsWith('data:')) {
+      return res.status(400).json({ message: 'Base64 QR images are not allowed. Upload to Cloudinary.' });
+    }
+
+    const updated = await SiteSettings.findOneAndUpdate(
+      { key: 'payment_config' },
+      {
+        $set: {
+          upiId: String(upiId || '').trim(),
+          upiName: String(upiName || 'Spectrum Career Institute, Giridih').trim(),
+          upiQrUrl: String(upiQrUrl || '').trim(),
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    return res.json({ config: updated });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to save payment config', error: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/payments/:orderId/approve
+ */
+router.post('/payments/:orderId/approve', async (req, res) => {
+  try {
+    const order = await PaymentOrder.findById(req.params.orderId);
+    if (!order) {
+      return res.status(404).json({ message: 'Payment order not found' });
+    }
+
+    order.status = 'APPROVED';
+    order.verifiedBy = req.user._id;
+    order.verifiedAt = new Date();
+    order.rejectionReason = '';
+    await order.save();
+
+    await Enrollment.findOneAndUpdate(
+      { userId: order.userId, seriesId: order.seriesId },
+      {
+        $set: {
+          paymentStatus: 'PAID',
+          accessGrantedBy: req.user._id,
+          enrolledAt: new Date(),
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    await TestSeries.updateOne(
+      { _id: order.seriesId },
+      { $addToSet: { enrolledUsers: order.userId } }
+    );
+
+    const populated = await PaymentOrder.findById(order._id)
+      .populate('userId', 'name email targetExam')
+      .populate('seriesId', 'title exam price');
+
+    return res.json({ order: populated });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to approve payment', error: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/payments/:orderId/reject
+ */
+router.post('/payments/:orderId/reject', async (req, res) => {
+  try {
+    const order = await PaymentOrder.findById(req.params.orderId);
+    if (!order) {
+      return res.status(404).json({ message: 'Payment order not found' });
+    }
+
+    order.status = 'REJECTED';
+    order.rejectionReason = String(req.body?.reason || 'Payment could not be verified').trim();
+    order.verifiedBy = req.user._id;
+    order.verifiedAt = new Date();
+    await order.save();
+
+    const populated = await PaymentOrder.findById(order._id)
+      .populate('userId', 'name email targetExam')
+      .populate('seriesId', 'title exam price');
+
+    return res.json({ order: populated });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to reject payment', error: err.message });
   }
 });
 
