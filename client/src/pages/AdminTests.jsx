@@ -16,6 +16,9 @@ import {
   Pencil,
   Sparkles,
   ListChecks,
+  Image as ImageIcon,
+  Users,
+  Upload,
 } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
 import { ADMIN_NAV_ITEMS } from '../constants/adminNav';
@@ -51,8 +54,18 @@ export default function AdminTests() {
     seriesType: 'FULL_LENGTH',
     description: '',
     isPublished: true,
+    accessType: 'FREE',
+    price: '',
+    originalPrice: '',
+    thumbnailUrl: '',
   });
   const [savingPlaylist, setSavingPlaylist] = useState(false);
+  const [uploadingThumb, setUploadingThumb] = useState(false);
+
+  const [accessSeries, setAccessSeries] = useState(null);
+  const [grantEmail, setGrantEmail] = useState('');
+  const [grantingAccess, setGrantingAccess] = useState(false);
+  const [accessError, setAccessError] = useState('');
 
   const [manageTestsSeries, setManageTestsSeries] = useState(null); // series object
   const [selectedTestIds, setSelectedTestIds] = useState([]);
@@ -177,6 +190,10 @@ export default function AdminTests() {
       seriesType: 'FULL_LENGTH',
       description: '',
       isPublished: true,
+      accessType: 'FREE',
+      price: '',
+      originalPrice: '',
+      thumbnailUrl: '',
     });
     setPlaylistModal({ mode: 'create' });
   };
@@ -188,8 +205,76 @@ export default function AdminTests() {
       seriesType: series.seriesType || 'FULL_LENGTH',
       description: series.description || '',
       isPublished: series.isPublished !== false,
+      accessType: series.accessType || 'FREE',
+      price: series.price ? String(series.price) : '',
+      originalPrice: series.originalPrice ? String(series.originalPrice) : '',
+      thumbnailUrl: series.thumbnailUrl || '',
     });
     setPlaylistModal({ mode: 'edit', series });
+  };
+
+  const handleThumbnailUpload = async (file) => {
+    if (!file) return;
+    setUploadingThumb(true);
+    setError('');
+    try {
+      const token = getStoredToken();
+      const formData = new FormData();
+      formData.append('image', file);
+      const res = await fetch(`${API_BASE_URL}/admin/upload-image`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Thumbnail upload failed');
+      setPlaylistForm((prev) => ({ ...prev, thumbnailUrl: data.imageUrl || '' }));
+    } catch (err) {
+      setError(err.message || 'Failed to upload thumbnail');
+    } finally {
+      setUploadingThumb(false);
+    }
+  };
+
+  const handleGrantAccess = async (e) => {
+    e.preventDefault();
+    if (!accessSeries || !grantEmail.trim() || grantingAccess) return;
+    setGrantingAccess(true);
+    setAccessError('');
+    try {
+      const trimmed = grantEmail.trim();
+      const payload = trimmed.includes('@') ? { email: trimmed } : { userId: trimmed };
+      const data = await apiRequest(`/admin/test-series/${accessSeries._id}/enroll`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setSeriesList((prev) =>
+        prev.map((s) => (s._id === data.series._id ? data.series : s))
+      );
+      setAccessSeries(data.series);
+      setGrantEmail('');
+    } catch (err) {
+      setAccessError(err.message || 'Failed to grant access');
+    } finally {
+      setGrantingAccess(false);
+    }
+  };
+
+  const handleRevokeAccess = async (userId) => {
+    if (!accessSeries) return;
+    setAccessError('');
+    try {
+      const data = await apiRequest(
+        `/admin/test-series/${accessSeries._id}/enroll/${userId}`,
+        { method: 'DELETE' }
+      );
+      setSeriesList((prev) =>
+        prev.map((s) => (s._id === data.series._id ? data.series : s))
+      );
+      setAccessSeries(data.series);
+    } catch (err) {
+      setAccessError(err.message || 'Failed to revoke access');
+    }
   };
 
   const handleSavePlaylist = async (e) => {
@@ -427,6 +512,15 @@ export default function AdminTests() {
                   className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
                 >
                   <div>
+                    {series.thumbnailUrl && (
+                      <div className="mb-3 overflow-hidden rounded-xl border border-slate-200 aspect-video bg-slate-100">
+                        <img
+                          src={series.thumbnailUrl}
+                          alt={series.title}
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                    )}
                     <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
@@ -439,9 +533,36 @@ export default function AdminTests() {
                         <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
                           {SERIES_TYPE_LABELS[series.seriesType] || series.seriesType}
                         </span>
+                        {series.accessType === 'PAID' ? (
+                          <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold text-blue-700">
+                            ₹{series.price || 0}
+                            {series.originalPrice > (series.price || 0) && (
+                              <span className="ml-1 line-through text-slate-400">
+                                ₹{series.originalPrice}
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                            FREE
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAccessSeries(series);
+                            setAccessError('');
+                            setGrantEmail('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                          title="Manage Student Enrollment"
+                        >
+                          <Users className="h-3 w-3 text-blue-600" />
+                          {(series.enrolledUsers || []).length}
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleTogglePlaylistPublish(series)}
@@ -722,7 +843,7 @@ export default function AdminTests() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
           <form
             onSubmit={handleSavePlaylist}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
           >
             <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
               <h2 className="text-lg font-bold text-slate-900">
@@ -738,6 +859,46 @@ export default function AdminTests() {
             </div>
 
             <div className="space-y-4">
+              {/* Thumbnail Upload */}
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Playlist Thumbnail (16:9, Cloudinary)
+                </label>
+                {playlistForm.thumbnailUrl ? (
+                  <div className="relative overflow-hidden rounded-xl border border-slate-200 aspect-video bg-slate-100">
+                    <img
+                      src={playlistForm.thumbnailUrl}
+                      alt="Playlist thumbnail preview"
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPlaylistForm({ ...playlistForm, thumbnailUrl: '' })}
+                      className="absolute right-2 top-2 rounded-lg bg-slate-900/75 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-600"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-center transition hover:border-blue-400 hover:bg-blue-50/40">
+                    <Upload className="mb-1.5 h-5 w-5 text-blue-600" />
+                    <span className="text-xs font-semibold text-slate-700">
+                      {uploadingThumb ? 'Uploading to Cloudinary...' : 'Click to upload thumbnail image'}
+                    </span>
+                    <span className="mt-0.5 text-[11px] text-slate-500">
+                      PNG, JPG or WEBP (16:9 recommended)
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      disabled={uploadingThumb}
+                      onChange={(e) => handleThumbnailUpload(e.target.files?.[0])}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">Title</label>
                 <input
@@ -780,6 +941,68 @@ export default function AdminTests() {
                 </div>
               </div>
 
+              {/* Access Type & Pricing */}
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Access Type
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { value: 'FREE', label: 'Free' },
+                    { value: 'PAID', label: 'Paid (₹)' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() =>
+                        setPlaylistForm({ ...playlistForm, accessType: opt.value })
+                      }
+                      className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                        playlistForm.accessType === opt.value
+                          ? 'border-blue-600 bg-blue-50 text-blue-700'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {playlistForm.accessType === 'PAID' && (
+                <div className="grid grid-cols-2 gap-3 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Price (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      required
+                      value={playlistForm.price}
+                      onChange={(e) => setPlaylistForm({ ...playlistForm, price: e.target.value })}
+                      placeholder="499"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Original Price / MRP (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={playlistForm.originalPrice}
+                      onChange={(e) =>
+                        setPlaylistForm({ ...playlistForm, originalPrice: e.target.value })
+                      }
+                      placeholder="999"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
                   Description
@@ -818,13 +1041,96 @@ export default function AdminTests() {
               </button>
               <button
                 type="submit"
-                disabled={savingPlaylist}
+                disabled={savingPlaylist || uploadingThumb}
                 className="rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 px-4 py-2 text-xs font-bold text-white hover:from-blue-700 hover:to-cyan-700 disabled:opacity-60"
               >
                 {savingPlaylist ? 'Saving...' : 'Save Playlist'}
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Manual Enrollment / Access Control Modal */}
+      {accessSeries && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Manage Enrollment — {accessSeries.title}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Grant or revoke student access by Email or User ID
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAccessSeries(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {accessError && (
+              <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {accessError}
+              </div>
+            )}
+
+            <form onSubmit={handleGrantAccess} className="mb-4 flex gap-2">
+              <input
+                type="text"
+                required
+                value={grantEmail}
+                onChange={(e) => setGrantEmail(e.target.value)}
+                placeholder="Enter student email or User ID..."
+                className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={grantingAccess}
+                className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {grantingAccess ? 'Granting...' : 'Grant Access'}
+              </button>
+            </form>
+
+            <div className="flex-1 space-y-2 overflow-y-auto pr-1">
+              <p className="text-xs font-semibold text-slate-500">
+                Enrolled Students ({(accessSeries.enrolledUsers || []).length})
+              </p>
+              {(accessSeries.enrolledUsers || []).length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 py-6 text-center text-xs text-slate-500">
+                  No students enrolled yet.
+                </p>
+              ) : (
+                (accessSeries.enrolledUsers || []).map((u) => (
+                  <div
+                    key={u._id || u}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-900">
+                        {u.name || 'Student'}
+                      </p>
+                      <p className="truncate text-[11px] text-slate-500">
+                        {u.email || u._id || u}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRevokeAccess(u._id || u)}
+                      className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                    >
+                      Revoke
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         </div>
       )}
 

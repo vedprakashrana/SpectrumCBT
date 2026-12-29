@@ -7,6 +7,7 @@ const User = require('../models/User');
 const Question = require('../models/Question');
 const Test = require('../models/Test');
 const TestSeries = require('../models/TestSeries');
+const Enrollment = require('../models/Enrollment');
 const TestAttempt = require('../models/TestAttempt');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const { syncDefaultTestSeries } = require('../utils/testSeriesSync');
@@ -1902,6 +1903,15 @@ router.post('/tests/import-json', upload.array('files', 50), handleBatchImport);
 // Test Series (Playlist) Management
 // ---------------------------------------------------------------------------
 
+const SERIES_TEST_FIELDS =
+  'title exam testType year shift durationMinutes totalMarks status startTime endTime questions';
+
+function populateSeriesQuery(query) {
+  return query
+    .populate('testIds', SERIES_TEST_FIELDS)
+    .populate('enrolledUsers', 'name email targetExam');
+}
+
 /**
  * GET /api/admin/test-series
  * Auto-groups unassigned tests on first load and returns all playlists.
@@ -1909,9 +1919,7 @@ router.post('/tests/import-json', upload.array('files', 50), handleBatchImport);
 router.get('/test-series', async (_req, res) => {
   try {
     await syncDefaultTestSeries({ onlyIfEmpty: true });
-    const series = await TestSeries.find()
-      .sort({ createdAt: 1 })
-      .populate('testIds', 'title exam testType year shift durationMinutes totalMarks status startTime endTime questions');
+    const series = await populateSeriesQuery(TestSeries.find().sort({ createdAt: 1 }));
     return res.json({ series });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to load test series', error: err.message });
@@ -1925,9 +1933,7 @@ router.get('/test-series', async (_req, res) => {
 router.post('/test-series/auto-group', async (_req, res) => {
   try {
     const result = await syncDefaultTestSeries({ onlyIfEmpty: false });
-    const series = await TestSeries.find()
-      .sort({ createdAt: 1 })
-      .populate('testIds', 'title exam testType year shift durationMinutes totalMarks status startTime endTime questions');
+    const series = await populateSeriesQuery(TestSeries.find().sort({ createdAt: 1 }));
     return res.json({ ...result, series });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to auto-group tests', error: err.message });
@@ -1939,9 +1945,23 @@ router.post('/test-series/auto-group', async (_req, res) => {
  */
 router.post('/test-series', async (req, res) => {
   try {
-    const { title, exam, seriesType, description, testIds, isPublished } = req.body;
+    const {
+      title,
+      exam,
+      seriesType,
+      description,
+      testIds,
+      isPublished,
+      accessType,
+      price,
+      originalPrice,
+      thumbnailUrl,
+    } = req.body;
     if (!title || !String(title).trim()) {
       return res.status(400).json({ message: 'Playlist title is required' });
+    }
+    if (thumbnailUrl && String(thumbnailUrl).trim().startsWith('data:')) {
+      return res.status(400).json({ message: 'Base64 thumbnails are not allowed. Upload to Cloudinary first.' });
     }
     const normalizedExam = ['JEE_MAIN', 'JEE_ADVANCED', 'NEET'].includes(exam)
       ? exam
@@ -1949,6 +1969,7 @@ router.post('/test-series', async (req, res) => {
     const normalizedType = ['FULL_LENGTH', 'PYQ', 'CUSTOM'].includes(seriesType)
       ? seriesType
       : 'FULL_LENGTH';
+    const normalizedAccess = accessType === 'PAID' ? 'PAID' : 'FREE';
 
     const created = await TestSeries.create({
       title: String(title).trim(),
@@ -1957,13 +1978,14 @@ router.post('/test-series', async (req, res) => {
       description: String(description || '').trim(),
       testIds: Array.isArray(testIds) ? testIds : [],
       isPublished: isPublished !== undefined ? Boolean(isPublished) : true,
+      accessType: normalizedAccess,
+      price: normalizedAccess === 'PAID' ? Math.max(0, Number(price) || 0) : 0,
+      originalPrice: normalizedAccess === 'PAID' ? Math.max(0, Number(originalPrice) || 0) : 0,
+      thumbnailUrl: String(thumbnailUrl || '').trim(),
       createdBy: req.user._id,
     });
 
-    const populated = await TestSeries.findById(created._id).populate(
-      'testIds',
-      'title exam testType year shift durationMinutes totalMarks status startTime endTime questions'
-    );
+    const populated = await populateSeriesQuery(TestSeries.findById(created._id));
     return res.status(201).json({ series: populated });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to create playlist', error: err.message });
@@ -1975,7 +1997,21 @@ router.post('/test-series', async (req, res) => {
  */
 router.put('/test-series/:seriesId', async (req, res) => {
   try {
-    const { title, exam, seriesType, description, testIds, isPublished } = req.body;
+    const {
+      title,
+      exam,
+      seriesType,
+      description,
+      testIds,
+      isPublished,
+      accessType,
+      price,
+      originalPrice,
+      thumbnailUrl,
+    } = req.body;
+    if (thumbnailUrl && String(thumbnailUrl).trim().startsWith('data:')) {
+      return res.status(400).json({ message: 'Base64 thumbnails are not allowed. Upload to Cloudinary first.' });
+    }
     const updates = {};
     if (title !== undefined) updates.title = String(title).trim();
     if (['JEE_MAIN', 'JEE_ADVANCED', 'NEET'].includes(exam)) updates.exam = exam;
@@ -1983,14 +2019,25 @@ router.put('/test-series/:seriesId', async (req, res) => {
     if (description !== undefined) updates.description = String(description).trim();
     if (Array.isArray(testIds)) updates.testIds = testIds;
     if (isPublished !== undefined) updates.isPublished = Boolean(isPublished);
+    if (accessType === 'FREE' || accessType === 'PAID') {
+      updates.accessType = accessType;
+      if (accessType === 'FREE') {
+        updates.price = 0;
+        updates.originalPrice = 0;
+      }
+    }
+    if (price !== undefined && updates.accessType !== 'FREE') {
+      updates.price = Math.max(0, Number(price) || 0);
+    }
+    if (originalPrice !== undefined && updates.accessType !== 'FREE') {
+      updates.originalPrice = Math.max(0, Number(originalPrice) || 0);
+    }
+    if (thumbnailUrl !== undefined) {
+      updates.thumbnailUrl = String(thumbnailUrl || '').trim();
+    }
 
-    const updated = await TestSeries.findByIdAndUpdate(
-      req.params.seriesId,
-      { $set: updates },
-      { new: true }
-    ).populate(
-      'testIds',
-      'title exam testType year shift durationMinutes totalMarks status startTime endTime questions'
+    const updated = await populateSeriesQuery(
+      TestSeries.findByIdAndUpdate(req.params.seriesId, { $set: updates }, { new: true })
     );
 
     if (!updated) {
@@ -2003,6 +2050,85 @@ router.put('/test-series/:seriesId', async (req, res) => {
 });
 
 /**
+ * POST /api/admin/test-series/:seriesId/enroll
+ * Manually grant access to a student by email or userId.
+ */
+router.post('/test-series/:seriesId/enroll', async (req, res) => {
+  try {
+    const { email, userId } = req.body;
+    let targetUser = null;
+    if (userId) {
+      targetUser = await User.findById(userId).select('name email targetExam');
+    } else if (email && String(email).trim()) {
+      targetUser = await User.findOne({
+        email: String(email).trim().toLowerCase(),
+      }).select('name email targetExam');
+    }
+
+    if (!targetUser) {
+      return res.status(404).json({ message: 'Student account not found with that email or ID' });
+    }
+
+    const series = await TestSeries.findById(req.params.seriesId);
+    if (!series) {
+      return res.status(404).json({ message: 'Playlist not found' });
+    }
+
+    await Enrollment.findOneAndUpdate(
+      { userId: targetUser._id, seriesId: series._id },
+      {
+        $set: {
+          paymentStatus: 'ADMIN_GRANTED',
+          accessGrantedBy: req.user._id,
+          enrolledAt: new Date(),
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    const updated = await populateSeriesQuery(
+      TestSeries.findByIdAndUpdate(
+        series._id,
+        { $addToSet: { enrolledUsers: targetUser._id } },
+        { new: true }
+      )
+    );
+
+    return res.json({ series: updated, grantedUser: targetUser });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to grant access', error: err.message });
+  }
+});
+
+/**
+ * DELETE /api/admin/test-series/:seriesId/enroll/:userId
+ * Revoke a student's access to a playlist.
+ */
+router.delete('/test-series/:seriesId/enroll/:userId', async (req, res) => {
+  try {
+    await Enrollment.deleteOne({
+      userId: req.params.userId,
+      seriesId: req.params.seriesId,
+    });
+
+    const updated = await populateSeriesQuery(
+      TestSeries.findByIdAndUpdate(
+        req.params.seriesId,
+        { $pull: { enrolledUsers: req.params.userId } },
+        { new: true }
+      )
+    );
+
+    if (!updated) {
+      return res.status(404).json({ message: 'Playlist not found' });
+    }
+    return res.json({ series: updated });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to revoke access', error: err.message });
+  }
+});
+
+/**
  * DELETE /api/admin/test-series/:seriesId
  */
 router.delete('/test-series/:seriesId', async (req, res) => {
@@ -2011,6 +2137,7 @@ router.delete('/test-series/:seriesId', async (req, res) => {
     if (!deleted) {
       return res.status(404).json({ message: 'Playlist not found' });
     }
+    await Enrollment.deleteMany({ seriesId: deleted._id });
     return res.json({ message: 'Playlist deleted', deletedId: deleted._id });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to delete playlist', error: err.message });

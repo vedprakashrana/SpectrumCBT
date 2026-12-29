@@ -1,6 +1,7 @@
 const express = require('express');
 const Test = require('../models/Test');
 const TestSeries = require('../models/TestSeries');
+const Enrollment = require('../models/Enrollment');
 const TestAttempt = require('../models/TestAttempt');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const { classifyTestStatus } = require('../utils/testStatus');
@@ -343,7 +344,7 @@ router.get('/test-series', async (req, res) => {
     await syncDefaultTestSeries({ onlyIfEmpty: true });
 
     const now = new Date();
-    const [seriesList, tests, attempts] = await Promise.all([
+    const [seriesList, tests, attempts, enrollments] = await Promise.all([
       TestSeries.find({ isPublished: true }).sort({ createdAt: 1 }),
       Test.find({
         status: 'published',
@@ -353,7 +354,10 @@ router.get('/test-series', async (req, res) => {
       TestAttempt.find({ studentId: req.user._id })
         .sort({ createdAt: -1 })
         .populate('testId', 'title exam totalMarks durationMinutes'),
+      Enrollment.find({ userId: req.user._id }).select('seriesId'),
     ]);
+
+    const enrolledSeriesIds = new Set(enrollments.map((e) => String(e.seriesId)));
 
     for (const att of attempts) {
       if (att.status === 'in_progress' && att.testId) {
@@ -374,6 +378,11 @@ router.get('/test-series', async (req, res) => {
         .map((id) => testMap.get(String(id)))
         .filter(Boolean);
 
+      const isEnrolled =
+        req.user.role === 'admin' ||
+        enrolledSeriesIds.has(String(s._id)) ||
+        (s.enrolledUsers || []).some((u) => String(u) === String(req.user._id));
+
       return {
         _id: s._id,
         title: s.title,
@@ -381,6 +390,11 @@ router.get('/test-series', async (req, res) => {
         seriesType: s.seriesType,
         description: s.description || '',
         isPublished: s.isPublished,
+        accessType: s.accessType || 'FREE',
+        price: Number(s.price || 0),
+        originalPrice: Number(s.originalPrice || 0),
+        thumbnailUrl: s.thumbnailUrl || '',
+        isEnrolled,
         tests: orderedTests,
       };
     });
@@ -388,6 +402,58 @@ router.get('/test-series', async (req, res) => {
     return res.json({ series });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to load test series', error: err.message });
+  }
+});
+
+/**
+ * POST /api/student/test-series/:seriesId/enroll
+ * One-click free enrollment for FREE series (paid series require admin unlock/payment).
+ */
+router.post('/test-series/:seriesId/enroll', async (req, res) => {
+  try {
+    const series = await TestSeries.findOne({ _id: req.params.seriesId, isPublished: true });
+    if (!series) {
+      return res.status(404).json({ message: 'Test series not found' });
+    }
+
+    const alreadyEnrolled =
+      (series.enrolledUsers || []).some((u) => String(u) === String(req.user._id)) ||
+      Boolean(await Enrollment.exists({ userId: req.user._id, seriesId: series._id }));
+
+    if (alreadyEnrolled) {
+      return res.json({ enrolled: true, seriesId: series._id });
+    }
+
+    if (series.accessType === 'PAID' && req.user.role !== 'admin') {
+      return res.status(402).json({
+        message:
+          'This is a paid Test Series. Please complete payment or contact Spectrum Career Institute, Giridih to unlock access.',
+        requiresPayment: true,
+        price: series.price || 0,
+      });
+    }
+
+    await Enrollment.findOneAndUpdate(
+      { userId: req.user._id, seriesId: series._id },
+      {
+        $setOnInsert: {
+          userId: req.user._id,
+          seriesId: series._id,
+          paymentStatus: series.accessType === 'PAID' ? 'ADMIN_GRANTED' : 'FREE',
+          enrolledAt: new Date(),
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    await TestSeries.updateOne(
+      { _id: series._id },
+      { $addToSet: { enrolledUsers: req.user._id } }
+    );
+
+    return res.status(201).json({ enrolled: true, seriesId: series._id });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to enroll in test series', error: err.message });
   }
 });
 
@@ -517,6 +583,31 @@ router.post('/tests/:testId/start', async (req, res) => {
     }
     if (test.endTime && new Date(test.endTime) < now) {
       return res.status(403).json({ message: 'This test window has ended' });
+    }
+
+    // Protect paid series tests: block Start Test unless student is enrolled (or admin)
+    if (req.user.role !== 'admin') {
+      const containingSeries = await TestSeries.find({
+        testIds: test._id,
+        isPublished: true,
+      });
+      const paidSeries = containingSeries.filter((s) => s.accessType === 'PAID');
+      if (paidSeries.length > 0 && !containingSeries.some((s) => s.accessType !== 'PAID')) {
+        const hasEnrollmentDoc = await Enrollment.exists({
+          userId: req.user._id,
+          seriesId: { $in: paidSeries.map((s) => s._id) },
+        });
+        const inEnrolledArray = paidSeries.some((s) =>
+          (s.enrolledUsers || []).some((u) => String(u) === String(req.user._id))
+        );
+        if (!hasEnrollmentDoc && !inEnrolledArray) {
+          return res.status(403).json({
+            message:
+              'This test belongs to a Paid Test Series. Please enroll or contact Spectrum Career Institute, Giridih to unlock access.',
+            requiresEnrollment: true,
+          });
+        }
+      }
     }
 
     const previousAttempts = await TestAttempt.find({

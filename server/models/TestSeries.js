@@ -34,6 +34,32 @@ const testSeriesSchema = new mongoose.Schema(
       default: true,
       index: true,
     },
+    accessType: {
+      type: String,
+      enum: ['FREE', 'PAID'],
+      default: 'FREE',
+    },
+    price: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    originalPrice: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    thumbnailUrl: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    enrolledUsers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+      },
+    ],
     isAutoDefault: {
       type: Boolean,
       default: false,
