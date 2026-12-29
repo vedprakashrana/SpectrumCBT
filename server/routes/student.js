@@ -124,8 +124,8 @@ function evaluateResponse(question, response) {
       return { attempted: true, isCorrect: true, delta: marks, negativeLost: 0 };
     }
 
-    // JEE Advanced partial marking when partialMarking: true
-    if (question.partialMarking) {
+    // JEE Advanced partial marking (defaults to enabled for MultiCorrect unless explicitly false)
+    if (question.partialMarking !== false) {
       let partialMarks = -neg;
       if (expected.length === 4 && actual.length === 3) {
         partialMarks = 3;
@@ -134,15 +134,17 @@ function evaluateResponse(question, response) {
       } else if (expected.length >= 2 && actual.length === 1) {
         partialMarks = 1;
       }
+      const isPartial = partialMarks > 0;
       return {
         attempted: true,
         isCorrect: false,
+        isPartial,
         delta: partialMarks,
         negativeLost: partialMarks < 0 ? Math.abs(partialMarks) : 0,
       };
     }
 
-    return { attempted: true, isCorrect: false, delta: -neg, negativeLost: neg };
+    return { attempted: true, isCorrect: false, isPartial: false, delta: -neg, negativeLost: neg };
   } else if (question.questionType === 'NUMERICAL') {
     const actualNum = Number(response);
     const expectedNum = Number(question.correctAnswer);
@@ -657,6 +659,7 @@ router.get('/attempts/:attemptId/result', async (req, res) => {
         status: ans?.status || 'not_visited',
         timeSpentSeconds: ans?.timeSpentSeconds || 0,
         isCorrect: evaluation.isCorrect,
+        isPartial: Boolean(evaluation.isPartial),
         attempted: evaluation.attempted,
         marksAwarded: evaluation.delta,
       };
@@ -689,4 +692,5 @@ router.get('/attempts/:attemptId/result', async (req, res) => {
   }
 });
 
+router.evaluateResponse = evaluateResponse;
 module.exports = router;

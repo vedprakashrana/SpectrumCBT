@@ -1201,6 +1201,74 @@ function escapeCsv(value) {
 }
 
 /**
+ * POST /api/admin/attempts/recalculate-scores
+ * Recalculates score, accuracy, and subjectBreakdown for all submitted TestAttempt records.
+ */
+router.post('/attempts/recalculate-scores', async (_req, res) => {
+  try {
+    const { evaluateResponse } = require('./student');
+    const submitted = await TestAttempt.find({ status: 'submitted' });
+    let updatedCount = 0;
+
+    for (const attempt of submitted) {
+      const test = await Test.findById(attempt.testId).populate('questions');
+      if (!test) continue;
+
+      const answerMap = new Map(
+        attempt.answers.map((a) => [String(a.questionId), a])
+      );
+      let totalScore = 0;
+      let attemptedCount = 0;
+      let correctCount = 0;
+      const subjectBreakdown = {};
+
+      for (const q of test.questions || []) {
+        const ans = answerMap.get(String(q._id));
+        const ev = evaluateResponse(q, ans?.response);
+        totalScore += ev.delta;
+        if (ev.attempted) attemptedCount += 1;
+        if (ev.isCorrect) correctCount += 1;
+
+        const subj = q.subject || 'General';
+        if (!subjectBreakdown[subj]) {
+          subjectBreakdown[subj] = {
+            total: 0,
+            attempted: 0,
+            correct: 0,
+            incorrect: 0,
+            score: 0,
+            maxMarks: 0,
+          };
+        }
+        subjectBreakdown[subj].total += 1;
+        subjectBreakdown[subj].maxMarks += q.marks ?? 4;
+        subjectBreakdown[subj].score += ev.delta;
+        if (ev.attempted) {
+          subjectBreakdown[subj].attempted += 1;
+          if (ev.isCorrect) subjectBreakdown[subj].correct += 1;
+          else if (!ev.isPartial) subjectBreakdown[subj].incorrect += 1;
+        }
+      }
+
+      const accuracy =
+        attemptedCount > 0 ? Math.round((correctCount / attemptedCount) * 100) : 0;
+
+      if (attempt.score !== totalScore || attempt.accuracy !== accuracy) {
+        attempt.score = totalScore;
+        attempt.accuracy = accuracy;
+        attempt.subjectBreakdown = subjectBreakdown;
+        await attempt.save();
+        updatedCount += 1;
+      }
+    }
+
+    return res.json({ totalSubmitted: submitted.length, updatedCount });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to recalculate scores', error: err.message });
+  }
+});
+
+/**
  * GET /api/admin/tests/:testId/results
  * Supports ?format=csv for CSV export.
  */
@@ -1595,7 +1663,10 @@ async function importSinglePyqPaper({ paper, userId, defaultStatus = 'draft' }) 
       solutionImageUrl: String(raw.solutionImageUrl || ''),
       marks: resolvedMarks,
       negativeMarks: resolvedNegativeMarks,
-      partialMarking: Boolean(raw.partialMarking),
+      partialMarking:
+        raw.partialMarking !== undefined
+          ? Boolean(raw.partialMarking)
+          : questionType === 'MultiCorrect' || questionType === 'MCQ_MULTI',
       partialMarkingRule: String(raw.partialMarkingRule || '').trim(),
       category: String(raw.category || resolvedPaperCategory || '').trim(),
       isPYQ: raw.isPYQ !== undefined ? Boolean(raw.isPYQ) : resolvedIsPyq,

@@ -210,14 +210,18 @@ export default function StudentResult() {
                             ? 'bg-slate-100 text-slate-600'
                             : item.isCorrect
                               ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-red-50 text-red-700'
+                              : item.isPartial || item.marksAwarded > 0
+                                ? 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200'
+                                : 'bg-red-50 text-red-700'
                         }`}
                       >
                         {!item.attempted
                           ? 'Skipped (0)'
                           : item.isCorrect
                             ? `Correct (+${item.marksAwarded})`
-                            : `Incorrect (${item.marksAwarded})`}
+                            : item.isPartial || item.marksAwarded > 0
+                              ? `Partial (+${item.marksAwarded})`
+                              : `Incorrect (${item.marksAwarded})`}
                       </span>
                       <span className="inline-flex items-center gap-1 text-xs text-slate-500">
                         <Clock className="h-3.5 w-3.5" />
