@@ -48,7 +48,7 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
                   to={item.path}
                   className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] transition ${
                     isActive
-                      ? 'bg-blue-50 text-blue-700 font-semibold'
+                      ? 'bg-blue-50 text-blue-700 font-semibold ring-1 ring-inset ring-blue-200/80 shadow-2xs'
                       : 'font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
