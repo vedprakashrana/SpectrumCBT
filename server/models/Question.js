@@ -95,7 +95,9 @@ const questionSchema = new mongoose.Schema(
     },
     partialMarking: {
       type: Boolean,
-      default: false,
+      default: function () {
+        return ['MultiCorrect', 'MCQ_MULTI'].includes(this.questionType);
+      },
     },
     partialMarkingRule: {
       type: String,

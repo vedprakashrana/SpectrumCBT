@@ -1207,6 +1207,17 @@ function escapeCsv(value) {
 router.post('/attempts/recalculate-scores', async (_req, res) => {
   try {
     const { evaluateResponse } = require('./student');
+
+    // Backfill partialMarking: true on existing MultiCorrect/MCQ_MULTI questions that had the old schema default (false)
+    const questionUpdate = await Question.updateMany(
+      {
+        questionType: { $in: ['MultiCorrect', 'MCQ_MULTI'] },
+        partialMarking: { $ne: true },
+        partialMarkingRule: { $nin: ['none', 'disabled', 'NO_PARTIAL'] },
+      },
+      { $set: { partialMarking: true } }
+    );
+
     const submitted = await TestAttempt.find({ status: 'submitted' });
     let updatedCount = 0;
 
@@ -1253,7 +1264,11 @@ router.post('/attempts/recalculate-scores', async (_req, res) => {
       const accuracy =
         attemptedCount > 0 ? Math.round((correctCount / attemptedCount) * 100) : 0;
 
-      if (attempt.score !== totalScore || attempt.accuracy !== accuracy) {
+      if (
+        attempt.score !== totalScore ||
+        attempt.accuracy !== accuracy ||
+        JSON.stringify(attempt.subjectBreakdown) !== JSON.stringify(subjectBreakdown)
+      ) {
         attempt.score = totalScore;
         attempt.accuracy = accuracy;
         attempt.subjectBreakdown = subjectBreakdown;
@@ -1262,7 +1277,11 @@ router.post('/attempts/recalculate-scores', async (_req, res) => {
       }
     }
 
-    return res.json({ totalSubmitted: submitted.length, updatedCount });
+    return res.json({
+      questionsBackfilled: questionUpdate.modifiedCount || 0,
+      totalSubmitted: submitted.length,
+      updatedCount,
+    });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to recalculate scores', error: err.message });
   }

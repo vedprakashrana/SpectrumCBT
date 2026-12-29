@@ -80,54 +80,48 @@ function isAttempted(response) {
 
 function evaluateResponse(question, response) {
   if (!isAttempted(response)) {
-    return { attempted: false, isCorrect: false, delta: 0, negativeLost: 0 };
+    return { attempted: false, isCorrect: false, isPartial: false, delta: 0, negativeLost: 0 };
   }
 
   const marks = question.marks ?? 4;
-  const neg = question.negativeMarks ?? 1;
+  const neg = Math.abs(question.negativeMarks ?? 1);
+  const rawType = String(question.questionType || question.type || '').trim().toLowerCase();
+  const isMultiCorrect = ['multicorrect', 'multi_correct', 'multi-correct', 'mcq_multi', 'msq'].includes(rawType);
   let isCorrect = false;
 
-  if (question.questionType === 'MCQ_SINGLE') {
+  if (rawType === 'mcq_single' || rawType === 'mcq') {
     isCorrect =
       String(response).trim().toUpperCase() ===
       String(question.correctAnswer).trim().toUpperCase();
-  } else if (question.questionType === 'MCQ_MULTI' || question.questionType === 'MultiCorrect') {
-    const expected = [
+  } else if (isMultiCorrect) {
+    const normalizeLetters = (val) => [
       ...new Set(
-        (Array.isArray(question.correctAnswer)
-          ? question.correctAnswer
-          : String(question.correctAnswer).split(',')
-        )
+        (Array.isArray(val) ? val : String(val ?? '').split(','))
           .map((s) => String(s).trim().toUpperCase())
           .filter(Boolean)
       ),
     ].sort();
 
-    const actual = [
-      ...new Set(
-        (Array.isArray(response) ? response : String(response).split(','))
-          .map((s) => String(s).trim().toUpperCase())
-          .filter(Boolean)
-      ),
-    ].sort();
+    const expected = normalizeLetters(question.correctAnswer);
+    const actual = normalizeLetters(response);
 
     if (actual.length === 0) {
-      return { attempted: false, isCorrect: false, delta: 0, negativeLost: 0 };
+      return { attempted: false, isCorrect: false, isPartial: false, delta: 0, negativeLost: 0 };
     }
 
     const hasWrongSelection = actual.some((val) => !expected.includes(val));
     if (hasWrongSelection) {
-      return { attempted: true, isCorrect: false, delta: -neg, negativeLost: neg };
+      return { attempted: true, isCorrect: false, isPartial: false, delta: -neg, negativeLost: neg };
     }
 
     if (actual.length === expected.length && expected.every((val, idx) => val === actual[idx])) {
-      return { attempted: true, isCorrect: true, delta: marks, negativeLost: 0 };
+      return { attempted: true, isCorrect: true, isPartial: false, delta: marks, negativeLost: 0 };
     }
 
     // JEE Advanced partial marking (defaults to enabled for MultiCorrect unless explicitly false)
     if (question.partialMarking !== false) {
       let partialMarks = -neg;
-      if (expected.length === 4 && actual.length === 3) {
+      if (expected.length >= 4 && actual.length === 3) {
         partialMarks = 3;
       } else if (expected.length >= 3 && actual.length === 2) {
         partialMarks = 2;
@@ -145,7 +139,7 @@ function evaluateResponse(question, response) {
     }
 
     return { attempted: true, isCorrect: false, isPartial: false, delta: -neg, negativeLost: neg };
-  } else if (question.questionType === 'NUMERICAL') {
+  } else if (rawType === 'numerical') {
     const actualNum = Number(response);
     const expectedNum = Number(question.correctAnswer);
     isCorrect =
@@ -155,9 +149,9 @@ function evaluateResponse(question, response) {
   }
 
   if (isCorrect) {
-    return { attempted: true, isCorrect: true, delta: marks, negativeLost: 0 };
+    return { attempted: true, isCorrect: true, isPartial: false, delta: marks, negativeLost: 0 };
   }
-  return { attempted: true, isCorrect: false, delta: -neg, negativeLost: neg };
+  return { attempted: true, isCorrect: false, isPartial: false, delta: -neg, negativeLost: neg };
 }
 
 async function finalizeAttemptSubmission(attempt, test, incomingAnswers = null, meta = {}) {
@@ -216,7 +210,7 @@ async function finalizeAttemptSubmission(attempt, test, incomingAnswers = null, 
     if (evaluation.attempted) {
       subjectBreakdown[subj].attempted += 1;
       if (evaluation.isCorrect) subjectBreakdown[subj].correct += 1;
-      else subjectBreakdown[subj].incorrect += 1;
+      else if (!evaluation.isPartial) subjectBreakdown[subj].incorrect += 1;
     }
   }
 
