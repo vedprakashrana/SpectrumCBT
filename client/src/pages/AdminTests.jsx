@@ -1346,36 +1346,41 @@ export default function AdminTests() {
               </div>
 
               {playlistForm.accessType === 'PAID' && (
-                <div className="grid grid-cols-2 gap-3 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      Price (₹)
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      required
-                      value={playlistForm.price}
-                      onChange={(e) => setPlaylistForm({ ...playlistForm, price: e.target.value })}
-                      placeholder="499"
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-                    />
+                <div className="space-y-2 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        Price (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        value={playlistForm.price}
+                        onChange={(e) => setPlaylistForm({ ...playlistForm, price: e.target.value })}
+                        placeholder="499"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        Original Price / MRP (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={playlistForm.originalPrice}
+                        onChange={(e) =>
+                          setPlaylistForm({ ...playlistForm, originalPrice: e.target.value })
+                        }
+                        placeholder="999"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      Original Price / MRP (₹)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={playlistForm.originalPrice}
-                      onChange={(e) =>
-                        setPlaylistForm({ ...playlistForm, originalPrice: e.target.value })
-                      }
-                      placeholder="999"
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-                    />
-                  </div>
+                  <p className="text-[11px] font-medium text-blue-700">
+                    Razorpay checkout will charge this exact amount in INR directly from MongoDB.
+                  </p>
                 </div>
               )}
 

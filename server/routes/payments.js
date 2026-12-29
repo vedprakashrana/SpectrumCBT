@@ -167,7 +167,8 @@ router.post('/razorpay/create-order', async (req, res) => {
     if (!series) {
       return res.status(404).json({ message: 'Test series not found' });
     }
-    if (series.accessType !== 'PAID' || !(series.price > 0)) {
+    const priceInr = Number(series.price);
+    if (series.accessType !== 'PAID' || !Number.isFinite(priceInr) || priceInr <= 0) {
       return res.status(400).json({ message: 'This test series does not require payment' });
     }
 
@@ -179,7 +180,7 @@ router.post('/razorpay/create-order', async (req, res) => {
     }
 
     const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
-    const amountPaise = Math.round(Number(series.price) * 100);
+    const amountPaise = Math.round(priceInr * 100);
     const rzpOrder = await razorpay.orders.create({
       amount: amountPaise,
       currency: 'INR',
@@ -189,7 +190,8 @@ router.post('/razorpay/create-order', async (req, res) => {
     const order = await PaymentOrder.create({
       userId: req.user._id,
       seriesId: series._id,
-      amount: Number(series.price),
+      amount: priceInr,
+      amountPaise,
       currency: 'INR',
       method: 'RAZORPAY',
       status: 'PENDING',
@@ -198,7 +200,8 @@ router.post('/razorpay/create-order', async (req, res) => {
 
     return res.status(201).json({
       orderId: rzpOrder.id,
-      amount: rzpOrder.amount,
+      amount: amountPaise,
+      displayAmount: priceInr,
       currency: rzpOrder.currency,
       keyId,
       paymentOrderId: order._id,
@@ -213,8 +216,9 @@ router.post('/razorpay/create-order', async (req, res) => {
  */
 router.post('/razorpay/verify', async (req, res) => {
   try {
+    const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
     const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-    if (!keySecret) {
+    if (!keyId || !keySecret) {
       return res.status(501).json({ message: 'Razorpay is not configured' });
     }
 
@@ -242,20 +246,41 @@ router.post('/razorpay/verify', async (req, res) => {
       return res.status(400).json({ message: 'Invalid payment signature' });
     }
 
-    const order = await PaymentOrder.findOneAndUpdate(
-      { razorpayOrderId: razorpay_order_id, userId: req.user._id },
-      {
-        $set: {
-          status: 'PAID',
-          razorpayPaymentId: razorpay_payment_id,
-          utrOrTxnId: razorpay_payment_id,
-          verifiedAt: new Date(),
-        },
-      },
-      { new: true }
-    );
+    const order = await PaymentOrder.findOne({
+      razorpayOrderId: razorpay_order_id,
+      userId: req.user._id,
+    });
+    if (!order) {
+      return res.status(404).json({ message: 'Payment order not found' });
+    }
 
-    const targetSeriesId = order?.seriesId || seriesId;
+    const targetSeriesId = order.seriesId || seriesId;
+    const series = await TestSeries.findById(targetSeriesId);
+    if (!series) {
+      return res.status(404).json({ message: 'Test series not found' });
+    }
+
+    const expectedPaise = Math.round(Number(series.price) * 100);
+    const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
+    const rzpOrder = await razorpay.orders.fetch(razorpay_order_id);
+
+    if (
+      !rzpOrder ||
+      Number(rzpOrder.amount) !== expectedPaise ||
+      (order.amountPaise && Number(order.amountPaise) !== expectedPaise)
+    ) {
+      order.status = 'FAILED';
+      order.razorpayPaymentId = razorpay_payment_id;
+      order.rejectionReason = 'Order amount mismatch';
+      await order.save();
+      return res.status(400).json({ message: 'Order amount mismatch' });
+    }
+
+    order.status = 'PAID';
+    order.razorpayPaymentId = razorpay_payment_id;
+    order.utrOrTxnId = razorpay_payment_id;
+    order.verifiedAt = new Date();
+    await order.save();
     if (targetSeriesId) {
       await Enrollment.findOneAndUpdate(
         { userId: req.user._id, seriesId: targetSeriesId },
