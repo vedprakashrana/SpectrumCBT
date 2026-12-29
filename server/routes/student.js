@@ -63,8 +63,12 @@ function sanitizeQuestionForExam(q) {
     options: q.options || [],
     optionImages: q.optionImages || [],
     optionsHi: q.optionsHi || [],
+    section: q.section || '',
+    sectionName: q.sectionName || '',
     marks: q.marks ?? 4,
     negativeMarks: q.negativeMarks ?? 1,
+    partialMarking: Boolean(q.partialMarking),
+    partialMarkingRule: q.partialMarkingRule || '',
   };
 }
 
@@ -120,12 +124,25 @@ function evaluateResponse(question, response) {
       return { attempted: true, isCorrect: true, delta: marks, negativeLost: 0 };
     }
 
-    // JEE Advanced partial marking when only a subset of correct options is selected
-    const partialMarks =
-      marks === 4
-        ? actual.length
-        : Math.max(1, Math.floor((marks * actual.length) / expected.length));
-    return { attempted: true, isCorrect: false, delta: partialMarks, negativeLost: 0 };
+    // JEE Advanced partial marking when partialMarking: true
+    if (question.partialMarking) {
+      let partialMarks = -neg;
+      if (expected.length === 4 && actual.length === 3) {
+        partialMarks = 3;
+      } else if (expected.length >= 3 && actual.length === 2) {
+        partialMarks = 2;
+      } else if (expected.length >= 2 && actual.length === 1) {
+        partialMarks = 1;
+      }
+      return {
+        attempted: true,
+        isCorrect: false,
+        delta: partialMarks,
+        negativeLost: partialMarks < 0 ? Math.abs(partialMarks) : 0,
+      };
+    }
+
+    return { attempted: true, isCorrect: false, delta: -neg, negativeLost: neg };
   } else if (question.questionType === 'NUMERICAL') {
     const actualNum = Number(response);
     const expectedNum = Number(question.correctAnswer);

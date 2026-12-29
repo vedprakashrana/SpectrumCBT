@@ -1399,6 +1399,12 @@ async function importSinglePyqPaper({ paper, userId, defaultStatus = 'draft' }) 
     questions = sections.flatMap((sec) =>
       (Array.isArray(sec?.questions) ? sec.questions : []).map((q) => ({
         subject: sec.subject || q.subject,
+        section: q.section ?? sec.section ?? '',
+        sectionName: q.sectionName ?? sec.sectionName ?? sec.name ?? '',
+        marks: q.marks ?? sec.marks,
+        negativeMarks: q.negativeMarks ?? sec.negativeMarks,
+        partialMarking: q.partialMarking ?? sec.partialMarking,
+        partialMarkingRule: q.partialMarkingRule ?? sec.partialMarkingRule,
         ...q,
       }))
     );
@@ -1490,10 +1496,30 @@ async function importSinglePyqPaper({ paper, userId, defaultStatus = 'draft' }) 
       conceptTag: raw.conceptTag || '',
     });
 
+    const rawMarks = raw.marks ?? raw.positiveMarks;
+    const resolvedMarks =
+      rawMarks !== undefined &&
+      rawMarks !== null &&
+      rawMarks !== '' &&
+      Number.isFinite(Number(rawMarks))
+        ? Number(rawMarks)
+        : 4;
+
+    const rawNeg = raw.negativeMarks ?? raw.negative;
+    const resolvedNegativeMarks =
+      rawNeg !== undefined &&
+      rawNeg !== null &&
+      rawNeg !== '' &&
+      Number.isFinite(Number(rawNeg))
+        ? Math.abs(Number(rawNeg))
+        : 1;
+
     validDocs.push({
       exam,
       subject: resolvedSubject,
       chapter: resolvedChapter,
+      section: String(raw.section || '').trim(),
+      sectionName: String(raw.sectionName || '').trim(),
       conceptTag: String(raw.conceptTag || '').trim(),
       difficulty: ['easy', 'medium', 'hard'].includes(String(raw.difficulty || '').toLowerCase())
         ? String(raw.difficulty).toLowerCase()
@@ -1511,12 +1537,10 @@ async function importSinglePyqPaper({ paper, userId, defaultStatus = 'draft' }) 
       correctAnswer,
       solution: String(raw.solution || raw.explanation || raw.sol || '').trim(),
       solutionImageUrl: String(raw.solutionImageUrl || ''),
-      marks: Number.isFinite(Number(raw.marks ?? raw.positiveMarks))
-        ? Number(raw.marks ?? raw.positiveMarks)
-        : 4,
-      negativeMarks: Number.isFinite(Number(raw.negativeMarks ?? raw.negative))
-        ? Number(raw.negativeMarks ?? raw.negative)
-        : 1,
+      marks: resolvedMarks,
+      negativeMarks: resolvedNegativeMarks,
+      partialMarking: Boolean(raw.partialMarking),
+      partialMarkingRule: String(raw.partialMarkingRule || '').trim(),
       isAiGenerated: false,
       createdBy: userId,
     });

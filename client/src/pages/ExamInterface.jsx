@@ -577,27 +577,43 @@ export default function ExamInterface() {
             </div>
           </div>
 
-          <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-            {subjects.map((subj) => {
-              const isActiveSubj = currentQuestion.subject === subj;
-              return (
-                <button
-                  key={subj}
-                  type="button"
-                  onClick={() => {
-                    const targetIdx = questions.findIndex((q) => q.subject === subj);
-                    if (targetIdx >= 0) commitTimeAndNavigate(targetIdx);
-                  }}
-                  className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1 text-xs font-semibold transition ${
-                    isActiveSubj
-                      ? 'bg-cyan-500 text-slate-950'
-                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  {subj}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
+            <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+              {subjects.map((subj) => {
+                const isActiveSubj = currentQuestion.subject === subj;
+                return (
+                  <button
+                    key={subj}
+                    type="button"
+                    onClick={() => {
+                      const targetIdx = questions.findIndex((q) => q.subject === subj);
+                      if (targetIdx >= 0) commitTimeAndNavigate(targetIdx);
+                    }}
+                    className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                      isActiveSubj
+                        ? 'bg-cyan-500 text-slate-950'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {subj}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] font-semibold">
+              {(currentQuestion.sectionName || currentQuestion.section) && (
+                <span className="rounded-md bg-slate-800 px-2.5 py-1 text-slate-200 ring-1 ring-slate-700">
+                  {currentQuestion.sectionName || currentQuestion.section}
+                </span>
+              )}
+              <span className="rounded-md bg-emerald-500/20 px-2.5 py-1 text-emerald-300 ring-1 ring-emerald-500/30">
+                +{currentQuestion.marks ?? 4} /{' '}
+                {(currentQuestion.negativeMarks ?? 1) > 0
+                  ? `-${currentQuestion.negativeMarks ?? 1}`
+                  : '0'}
+              </span>
+            </div>
           </div>
         </div>
       </header>
@@ -657,8 +673,12 @@ export default function ExamInterface() {
               )}
             </div>
             <div className="text-xs font-semibold text-slate-600">
-              Marks: <span className="text-emerald-600">+{currentQuestion.marks}</span> | Negative:{' '}
-              <span className="text-red-600">-{currentQuestion.negativeMarks}</span>
+              Marks: <span className="text-emerald-600">+{currentQuestion.marks ?? 4}</span> | Negative:{' '}
+              <span className="text-red-600">
+                {(currentQuestion.negativeMarks ?? 1) > 0
+                  ? `-${currentQuestion.negativeMarks ?? 1}`
+                  : '0'}
+              </span>
             </div>
           </div>
 

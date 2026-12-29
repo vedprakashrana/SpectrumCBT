@@ -75,6 +75,16 @@ const questionSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    section: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    sectionName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     marks: {
       type: Number,
       default: 4,
@@ -82,6 +92,15 @@ const questionSchema = new mongoose.Schema(
     negativeMarks: {
       type: Number,
       default: 1,
+    },
+    partialMarking: {
+      type: Boolean,
+      default: false,
+    },
+    partialMarkingRule: {
+      type: String,
+      trim: true,
+      default: '',
     },
     isAiGenerated: {
       type: Boolean,
