@@ -18,6 +18,7 @@ const {
   parseQuestionsLocally,
 } = require('../services/pdfParserService');
 const { classifyTestStatus } = require('../utils/testStatus');
+const { normalizeSubjectName, detectStandardChapter } = require('../constants/ncertChapters');
 
 const router = express.Router();
 const upload = multer({
@@ -659,8 +660,17 @@ router.get('/questions', async (req, res) => {
  */
 router.post('/questions', async (req, res) => {
   try {
+    const resolvedSubject = normalizeSubjectName(req.body.subject);
+    const resolvedChapter = detectStandardChapter({
+      subject: resolvedSubject,
+      chapter: req.body.chapter,
+      questionText: req.body.questionText,
+      conceptTag: req.body.conceptTag,
+    });
     const question = await Question.create({
       ...req.body,
+      subject: resolvedSubject,
+      chapter: resolvedChapter,
       createdBy: req.user._id,
       isAiGenerated: Boolean(req.body.isAiGenerated),
     });
@@ -675,7 +685,19 @@ router.post('/questions', async (req, res) => {
  */
 router.put('/questions/:id', async (req, res) => {
   try {
-    const question = await Question.findByIdAndUpdate(req.params.id, req.body, {
+    const updates = { ...req.body };
+    if (updates.subject !== undefined) {
+      updates.subject = normalizeSubjectName(updates.subject);
+    }
+    if (updates.chapter !== undefined || updates.subject !== undefined) {
+      updates.chapter = detectStandardChapter({
+        subject: updates.subject || req.body.subject,
+        chapter: updates.chapter,
+        questionText: updates.questionText,
+        conceptTag: updates.conceptTag,
+      });
+    }
+    const question = await Question.findByIdAndUpdate(req.params.id, updates, {
       new: true,
       runValidators: true,
     });
@@ -749,6 +771,57 @@ router.post('/questions/cleanup-to-live', async (_req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to clean up Question Bank', error: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/questions/reclassify-chapters
+ * Re-classifies all existing questions in MongoDB into the strict NCERT Subject & Chapter hierarchy.
+ */
+router.post('/questions/reclassify-chapters', async (_req, res) => {
+  try {
+    const allQuestions = await Question.find(
+      {},
+      '_id subject chapter questionText conceptTag options'
+    ).lean();
+
+    const ops = [];
+    const breakdown = {};
+
+    for (const q of allQuestions) {
+      const nextSubject = normalizeSubjectName(q.subject);
+      const optionStr = Array.isArray(q.options) ? q.options.join(' ') : '';
+      const nextChapter = detectStandardChapter({
+        subject: nextSubject,
+        chapter: q.chapter,
+        questionText: `${q.questionText || ''} ${optionStr}`,
+        conceptTag: q.conceptTag || '',
+      });
+
+      if (!breakdown[nextSubject]) breakdown[nextSubject] = {};
+      breakdown[nextSubject][nextChapter] = (breakdown[nextSubject][nextChapter] || 0) + 1;
+
+      if (q.subject !== nextSubject || q.chapter !== nextChapter) {
+        ops.push({
+          updateOne: {
+            filter: { _id: q._id },
+            update: { $set: { subject: nextSubject, chapter: nextChapter } },
+          },
+        });
+      }
+    }
+
+    if (ops.length > 0) {
+      await Question.bulkWrite(ops);
+    }
+
+    return res.json({
+      totalQuestions: allQuestions.length,
+      updatedCount: ops.length,
+      breakdown,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to re-classify chapters', error: err.message });
   }
 });
 
@@ -1402,10 +1475,18 @@ async function importSinglePyqPaper({ paper, userId, defaultStatus = 'draft' }) 
       correctAnswer = letter;
     }
 
+    const resolvedSubject = normalizeSubjectName(raw.subject || raw.section || 'Physics');
+    const resolvedChapter = detectStandardChapter({
+      subject: resolvedSubject,
+      chapter: raw.chapter || defaultChapter,
+      questionText: `${questionText} ${options.join(' ')}`,
+      conceptTag: raw.conceptTag || '',
+    });
+
     validDocs.push({
       exam,
-      subject: String(raw.subject || raw.section || 'Physics').trim(),
-      chapter: String(raw.chapter || defaultChapter || (testType === 'PYQ' ? 'PYQ' : 'General')).trim(),
+      subject: resolvedSubject,
+      chapter: resolvedChapter,
       conceptTag: String(raw.conceptTag || '').trim(),
       difficulty: ['easy', 'medium', 'hard'].includes(String(raw.difficulty || '').toLowerCase())
         ? String(raw.difficulty).toLowerCase()

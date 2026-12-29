@@ -19,18 +19,24 @@ import {
   Calendar,
   CheckCircle2,
   Sparkles,
+  RefreshCw,
 } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
 import MathText from '../components/MathText';
 import ZoomableImage from '../components/ZoomableImage';
 import { ADMIN_NAV_ITEMS } from '../constants/adminNav';
+import {
+  NCERT_CHAPTERS,
+  normalizeSubjectKey,
+  getAllChaptersForSubject,
+} from '../constants/ncertChapters';
 import { apiRequest, getStoredToken, API_BASE_URL } from '../services/api';
 import { getExamBadgeClass, getExamLabel } from '../utils/examBadge';
 
 const EMPTY_FORM = {
   exam: 'JEE_MAIN',
   subject: 'Physics',
-  chapter: '',
+  chapter: 'Units and Measurements',
   conceptTag: '',
   difficulty: 'medium',
   questionType: 'MCQ_SINGLE',
@@ -97,6 +103,7 @@ export default function AdminQuestions() {
   const [createTestOpen, setCreateTestOpen] = useState(false);
   const [cleanupModalOpen, setCleanupModalOpen] = useState(false);
   const [cleaningUp, setCleaningUp] = useState(false);
+  const [reclassifying, setReclassifying] = useState(false);
   const [cleanupBanner, setCleanupBanner] = useState('');
   const [testForm, setTestForm] = useState({
     title: '',
@@ -269,11 +276,13 @@ export default function AdminQuestions() {
 
   const openCreateModal = () => {
     setEditingId(null);
+    const subj = normalizeSubjectKey(subjectFilter || 'Physics');
+    const validChaps = getAllChaptersForSubject(subj);
     setForm({
       ...EMPTY_FORM,
       exam: examFilter || 'JEE_MAIN',
-      subject: subjectFilter || 'Physics',
-      chapter: chapterFilter || '',
+      subject: subj,
+      chapter: chapterFilter && validChaps.includes(chapterFilter) ? chapterFilter : validChaps[0],
     });
     setModalOpen(true);
   };
@@ -388,6 +397,23 @@ export default function AdminQuestions() {
       setError(err.message || 'Failed to clean up Question Bank');
     } finally {
       setCleaningUp(false);
+    }
+  };
+
+  const handleReclassifyChapters = async () => {
+    setReclassifying(true);
+    setError('');
+    setCleanupBanner('');
+    try {
+      const res = await apiRequest('/admin/questions/reclassify-chapters', { method: 'POST' });
+      setCleanupBanner(
+        `Re-classified ${res.updatedCount} of ${res.totalQuestions} questions into standard NCERT chapters.`
+      );
+      await fetchQuestions();
+    } catch (err) {
+      setError(err.message || 'Failed to re-classify chapters');
+    } finally {
+      setReclassifying(false);
     }
   };
 
@@ -689,6 +715,17 @@ export default function AdminQuestions() {
 
             <button
               type="button"
+              disabled={reclassifying}
+              onClick={handleReclassifyChapters}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-60"
+              title="Auto-assign all questions to their standard NCERT Subject & Chapter"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${reclassifying ? 'animate-spin' : ''}`} />
+              {reclassifying ? 'Re-classifying...' : 'Re-classify Chapters'}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setCleanupModalOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
               title="Delete all questions except those in published live test(s)"
@@ -753,11 +790,41 @@ export default function AdminQuestions() {
             <option value="">
               All Chapters ({chapterCounts.reduce((s, c) => s + c.count, 0)})
             </option>
-            {chapterCounts.map((c) => (
-              <option key={`${c.subject}-${c.chapter}`} value={c.chapter}>
-                {subjectFilter ? `${c.chapter} (${c.count})` : `${c.subject}: ${c.chapter} (${c.count})`}
-              </option>
-            ))}
+            {subjectFilter ? (
+              (() => {
+                const subjKey = normalizeSubjectKey(subjectFilter);
+                const grp = NCERT_CHAPTERS[subjKey];
+                const countMap = new Map(
+                  chapterCounts
+                    .filter((c) => normalizeSubjectKey(c.subject) === subjKey)
+                    .map((c) => [c.chapter, c.count])
+                );
+                return (
+                  <>
+                    <optgroup label={`${subjKey} — Class 11`}>
+                      {grp.class11.map((ch) => (
+                        <option key={ch} value={ch}>
+                          {ch} ({countMap.get(ch) || 0})
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={`${subjKey} — Class 12`}>
+                      {grp.class12.map((ch) => (
+                        <option key={ch} value={ch}>
+                          {ch} ({countMap.get(ch) || 0})
+                        </option>
+                      ))}
+                    </optgroup>
+                  </>
+                );
+              })()
+            ) : (
+              chapterCounts.map((c) => (
+                <option key={`${c.subject}-${c.chapter}`} value={c.chapter}>
+                  {c.subject}: {c.chapter} ({c.count})
+                </option>
+              ))
+            )}
           </select>
 
           <select
@@ -1304,29 +1371,80 @@ export default function AdminQuestions() {
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <input
-                  type="text"
-                  required
-                  placeholder="Subject (e.g. Physics)"
-                  value={form.subject}
-                  onChange={(e) => setForm({ ...form, subject: e.target.value })}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  required
-                  placeholder="Chapter"
-                  value={form.chapter}
-                  onChange={(e) => setForm({ ...form, chapter: e.target.value })}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Concept Tag"
-                  value={form.conceptTag}
-                  onChange={(e) => setForm({ ...form, conceptTag: e.target.value })}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                />
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">Subject</label>
+                  <select
+                    required
+                    value={normalizeSubjectKey(form.subject)}
+                    onChange={(e) => {
+                      const nextSubj = e.target.value;
+                      const validChaps = getAllChaptersForSubject(nextSubj);
+                      setForm({
+                        ...form,
+                        subject: nextSubj,
+                        chapter: validChaps.includes(form.chapter) ? form.chapter : validChaps[0],
+                      });
+                    }}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="Physics">Physics</option>
+                    <option value="Chemistry">Chemistry</option>
+                    <option value="Mathematics">Mathematics</option>
+                    <option value="Biology">Biology</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">
+                    Chapter (NCERT)
+                  </label>
+                  <select
+                    required
+                    value={form.chapter}
+                    onChange={(e) => setForm({ ...form, chapter: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {(() => {
+                      const subjKey = normalizeSubjectKey(form.subject);
+                      const grp = NCERT_CHAPTERS[subjKey];
+                      const allValid = [...grp.class11, ...grp.class12];
+                      return (
+                        <>
+                          {form.chapter && !allValid.includes(form.chapter) && (
+                            <option value={form.chapter}>{form.chapter}</option>
+                          )}
+                          <optgroup label="Class 11">
+                            {grp.class11.map((ch) => (
+                              <option key={ch} value={ch}>
+                                {ch}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Class 12">
+                            {grp.class12.map((ch) => (
+                              <option key={ch} value={ch}>
+                                {ch}
+                              </option>
+                            ))}
+                          </optgroup>
+                        </>
+                      );
+                    })()}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600">
+                    Concept Tag
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Concept Tag"
+                    value={form.conceptTag}
+                    onChange={(e) => setForm({ ...form, conceptTag: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
               </div>
 
               <div>
