@@ -32,7 +32,7 @@ const questionSchema = new mongoose.Schema(
     },
     questionType: {
       type: String,
-      enum: ['MCQ_SINGLE', 'MCQ_MULTI', 'NUMERICAL'],
+      enum: ['MCQ_SINGLE', 'MCQ_MULTI', 'MultiCorrect', 'NUMERICAL'],
       required: true,
     },
     questionText: {

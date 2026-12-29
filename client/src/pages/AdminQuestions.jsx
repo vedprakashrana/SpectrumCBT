@@ -326,7 +326,7 @@ export default function AdminQuestions() {
         options = [];
         optionImages = [];
         correctAnswer = Number(form.correctAnswer);
-      } else if (form.questionType === 'MCQ_MULTI') {
+      } else if (form.questionType === 'MCQ_MULTI' || form.questionType === 'MultiCorrect') {
         correctAnswer = String(form.correctAnswer)
           .split(',')
           .map((s) => s.trim().toUpperCase())
@@ -845,6 +845,7 @@ export default function AdminQuestions() {
           >
             <option value="">All Types</option>
             <option value="MCQ_SINGLE">MCQ Single</option>
+            <option value="MultiCorrect">MultiCorrect (JEE Adv)</option>
             <option value="MCQ_MULTI">MCQ Multi</option>
             <option value="NUMERICAL">Numerical</option>
           </select>
@@ -1350,6 +1351,7 @@ export default function AdminQuestions() {
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   >
                     <option value="MCQ_SINGLE">MCQ Single</option>
+                    <option value="MultiCorrect">MultiCorrect (JEE Adv)</option>
                     <option value="MCQ_MULTI">MCQ Multi</option>
                     <option value="NUMERICAL">Numerical</option>
                   </select>

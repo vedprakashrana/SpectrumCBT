@@ -17,6 +17,7 @@ import { getExamBadgeClass, getExamLabel } from '../utils/examBadge';
 const TYPE_LABELS = {
   MCQ_SINGLE: 'Single-Choice MCQ',
   MCQ_MULTI: 'Multiple-Correct MCQ',
+  MultiCorrect: 'Multiple-Correct MCQ',
   NUMERICAL: 'Numerical Value (NVQ)',
 };
 

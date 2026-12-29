@@ -1286,7 +1286,10 @@ function parseCsvTextToQuestions(csvText) {
 function normalizeImportedQuestionType(rawType, hasOptions) {
   const upper = String(rawType || '').trim().toUpperCase();
   if (['NUMERICAL', 'NVQ', 'INTEGER', 'NUMERIC', 'NAT'].includes(upper)) return 'NUMERICAL';
-  if (['MCQ_MULTI', 'MULTI', 'MSQ', 'MULTIPLE_CORRECT'].includes(upper)) return 'MCQ_MULTI';
+  if (['MULTICORRECT', 'MULTI_CORRECT', 'MULTI-CORRECT'].includes(upper)) return 'MultiCorrect';
+  if (['MCQ_MULTI', 'MULTI', 'MSQ', 'MULTIPLE_CORRECT', 'ONE OR MORE THAN ONE'].includes(upper)) {
+    return 'MultiCorrect';
+  }
   if (['MCQ_SINGLE', 'MCQ', 'SCQ', 'SINGLE', 'SINGLE_CORRECT', 'OBJECTIVE'].includes(upper)) {
     return 'MCQ_SINGLE';
   }
@@ -1451,15 +1454,19 @@ async function importSinglePyqPaper({ paper, userId, defaultStatus = 'draft' }) 
         return;
       }
       correctAnswer = num;
-    } else if (questionType === 'MCQ_MULTI') {
-      const arr = (Array.isArray(correctAnswer)
-        ? correctAnswer
-        : String(correctAnswer || '').split(',')
-      )
-        .map((s) => normalizeSingleCorrectLetter(s, options))
-        .filter(Boolean);
+    } else if (questionType === 'MCQ_MULTI' || questionType === 'MultiCorrect') {
+      const arr = [
+        ...new Set(
+          (Array.isArray(correctAnswer)
+            ? correctAnswer
+            : String(correctAnswer || '').split(',')
+          )
+            .map((s) => normalizeSingleCorrectLetter(s, options))
+            .filter(Boolean)
+        ),
+      ].sort();
       if (!arr.length) {
-        errors.push({ index: qNum, reason: 'Missing correctAnswer for MCQ_MULTI' });
+        errors.push({ index: qNum, reason: `Missing correctAnswer for ${questionType}` });
         return;
       }
       correctAnswer = arr;

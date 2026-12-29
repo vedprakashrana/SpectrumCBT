@@ -9,6 +9,7 @@ import {
   Delete,
   X,
   LayoutGrid,
+  Check,
 } from 'lucide-react';
 import MathText from '../components/MathText';
 import ZoomableImage from '../components/ZoomableImage';
@@ -410,7 +411,11 @@ export default function ExamInterface() {
     const qId = String(currentQuestion._id);
     const updated = {
       ...(answersMap[qId] || { timeSpentSeconds: 0 }),
-      response: currentQuestion.questionType === 'MCQ_MULTI' ? [] : null,
+      response:
+        currentQuestion.questionType === 'MCQ_MULTI' ||
+        currentQuestion.questionType === 'MultiCorrect'
+          ? []
+          : null,
       status: 'not_answered',
     };
     setAnswersMap((prev) => ({ ...prev, [qId]: updated }));
@@ -644,6 +649,12 @@ export default function ExamInterface() {
               <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 sm:text-xs">
                 {currentQuestion.questionType}
               </span>
+              {(currentQuestion.questionType === 'MCQ_MULTI' ||
+                currentQuestion.questionType === 'MultiCorrect') && (
+                <span className="rounded bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-700">
+                  One or more correct
+                </span>
+              )}
             </div>
             <div className="text-xs font-semibold text-slate-600">
               Marks: <span className="text-emerald-600">+{currentQuestion.marks}</span> | Negative:{' '}
@@ -709,7 +720,9 @@ export default function ExamInterface() {
               <div className="space-y-2.5">
                 {qOptions.map((opt, idx) => {
                   const label = String.fromCharCode(65 + idx);
-                  const isMulti = currentQuestion.questionType === 'MCQ_MULTI';
+                  const isMulti =
+                    currentQuestion.questionType === 'MCQ_MULTI' ||
+                    currentQuestion.questionType === 'MultiCorrect';
                   const selected = isMulti
                     ? Array.isArray(currentResponse) && currentResponse.includes(label)
                     : currentResponse === label;
@@ -736,15 +749,30 @@ export default function ExamInterface() {
                           : 'border-slate-200 bg-white hover:border-cyan-300 hover:bg-slate-50'
                       }`}
                     >
-                      <span
-                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
-                          selected
-                            ? 'border-blue-600 bg-blue-600 text-white'
-                            : 'border-slate-300 bg-slate-100 text-slate-700'
-                        }`}
-                      >
-                        {label}
-                      </span>
+                      {isMulti ? (
+                        <span className="mt-0.5 flex shrink-0 items-center gap-2">
+                          <span
+                            className={`flex h-5 w-5 items-center justify-center rounded-md border transition ${
+                              selected
+                                ? 'border-blue-600 bg-blue-600 text-white'
+                                : 'border-slate-300 bg-white text-transparent'
+                            }`}
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </span>
+                          <span className="text-xs font-bold text-slate-700">{label}.</span>
+                        </span>
+                      ) : (
+                        <span
+                          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
+                            selected
+                              ? 'border-blue-600 bg-blue-600 text-white'
+                              : 'border-slate-300 bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {label}
+                        </span>
+                      )}
                       <div className="text-sm text-slate-800 pt-0.5 space-y-2">
                         {opt && <MathText text={opt} />}
                         {currentQuestion.optionImages?.[idx] && (

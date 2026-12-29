@@ -87,23 +87,45 @@ function evaluateResponse(question, response) {
     isCorrect =
       String(response).trim().toUpperCase() ===
       String(question.correctAnswer).trim().toUpperCase();
-  } else if (question.questionType === 'MCQ_MULTI') {
-    const expected = (Array.isArray(question.correctAnswer)
-      ? question.correctAnswer
-      : String(question.correctAnswer).split(',')
-    )
-      .map((s) => String(s).trim().toUpperCase())
-      .filter(Boolean)
-      .sort();
+  } else if (question.questionType === 'MCQ_MULTI' || question.questionType === 'MultiCorrect') {
+    const expected = [
+      ...new Set(
+        (Array.isArray(question.correctAnswer)
+          ? question.correctAnswer
+          : String(question.correctAnswer).split(',')
+        )
+          .map((s) => String(s).trim().toUpperCase())
+          .filter(Boolean)
+      ),
+    ].sort();
 
-    const actual = (Array.isArray(response) ? response : String(response).split(','))
-      .map((s) => String(s).trim().toUpperCase())
-      .filter(Boolean)
-      .sort();
+    const actual = [
+      ...new Set(
+        (Array.isArray(response) ? response : String(response).split(','))
+          .map((s) => String(s).trim().toUpperCase())
+          .filter(Boolean)
+      ),
+    ].sort();
 
-    isCorrect =
-      expected.length === actual.length &&
-      expected.every((val, idx) => val === actual[idx]);
+    if (actual.length === 0) {
+      return { attempted: false, isCorrect: false, delta: 0, negativeLost: 0 };
+    }
+
+    const hasWrongSelection = actual.some((val) => !expected.includes(val));
+    if (hasWrongSelection) {
+      return { attempted: true, isCorrect: false, delta: -neg, negativeLost: neg };
+    }
+
+    if (actual.length === expected.length && expected.every((val, idx) => val === actual[idx])) {
+      return { attempted: true, isCorrect: true, delta: marks, negativeLost: 0 };
+    }
+
+    // JEE Advanced partial marking when only a subset of correct options is selected
+    const partialMarks =
+      marks === 4
+        ? actual.length
+        : Math.max(1, Math.floor((marks * actual.length) / expected.length));
+    return { attempted: true, isCorrect: false, delta: partialMarks, negativeLost: 0 };
   } else if (question.questionType === 'NUMERICAL') {
     const actualNum = Number(response);
     const expectedNum = Number(question.correctAnswer);
