@@ -2102,7 +2102,7 @@ router.get('/payments', async (req, res) => {
     const filter = {};
     if (
       req.query.status &&
-      ['PENDING', 'APPROVED', 'REJECTED', 'PAID', 'FAILED'].includes(req.query.status)
+      ['PENDING', 'APPROVED', 'REJECTED', 'PAID', 'FAILED', 'CANCELLED'].includes(req.query.status)
     ) {
       filter.status = req.query.status;
     }

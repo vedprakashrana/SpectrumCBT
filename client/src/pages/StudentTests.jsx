@@ -192,6 +192,15 @@ export default function StudentTests() {
         theme: { color: '#2563eb' },
         modal: {
           ondismiss: () => {
+            setRazorpayLoading(false);
+            apiRequest('/payments/razorpay/cancel', {
+              method: 'POST',
+              body: JSON.stringify({
+                orderId: orderData.orderId,
+                status: 'CANCELLED',
+                reason: 'Checkout closed by student',
+              }),
+            }).catch(() => {});
             setToast({ type: 'error', message: 'Payment cancelled. You can retry anytime.' });
           },
         },
@@ -235,7 +244,16 @@ export default function StudentTests() {
         },
       });
       rzp.on('payment.failed', (resp) => {
+        setRazorpayLoading(false);
         const msg = resp?.error?.description || 'Payment failed. Please try again.';
+        apiRequest('/payments/razorpay/cancel', {
+          method: 'POST',
+          body: JSON.stringify({
+            orderId: orderData.orderId,
+            status: 'FAILED',
+            reason: msg,
+          }),
+        }).catch(() => {});
         setCheckoutError(msg);
         setToast({ type: 'error', message: msg });
       });
@@ -720,14 +738,17 @@ export default function StudentTests() {
                       )}
                       <button
                         type="button"
+                        disabled={razorpayLoading}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleCardAction();
                         }}
-                        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-600 py-2.5 text-xs font-bold text-white transition hover:from-blue-700 hover:to-cyan-700"
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-600 py-2.5 text-xs font-bold text-white transition hover:from-blue-700 hover:to-cyan-700 disabled:opacity-60"
                       >
                         <Lock className="h-3.5 w-3.5" />
-                        Buy / Enroll Now — ₹{series.price || 0}
+                        {series.checkoutState === 'failed' || series.checkoutState === 'cancelled'
+                          ? `Retry Payment — ₹${series.price || 0}`
+                          : `Buy / Enroll Now — ₹${series.price || 0}`}
                       </button>
                     </div>
                   ) : (

@@ -268,6 +268,22 @@ router.post('/razorpay/create-order', async (req, res) => {
       return res.status(400).json({ message: 'Already enrolled in this test series' });
     }
 
+    // Mark any prior abandoned/pending Razorpay attempts for this series as cancelled before creating a fresh order
+    await PaymentOrder.updateMany(
+      {
+        userId: req.user._id,
+        seriesId: series._id,
+        method: 'RAZORPAY',
+        status: 'PENDING',
+      },
+      {
+        $set: {
+          status: 'CANCELLED',
+          rejectionReason: 'Superseded by new checkout attempt',
+        },
+      }
+    );
+
     const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
     const amountPaise = Math.round(priceInr * 100);
     const rzpOrder = await razorpay.orders.create({
@@ -355,6 +371,22 @@ router.post('/razorpay/verify', async (req, res) => {
     }
 
     const expectedPaise = Math.round(Number(series.price) * 100);
+    // Mark any prior abandoned/pending Razorpay attempts for this series as cancelled before creating a fresh order
+    await PaymentOrder.updateMany(
+      {
+        userId: req.user._id,
+        seriesId: series._id,
+        method: 'RAZORPAY',
+        status: 'PENDING',
+      },
+      {
+        $set: {
+          status: 'CANCELLED',
+          rejectionReason: 'Superseded by new checkout attempt',
+        },
+      }
+    );
+
     const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
     const rzpOrder = await razorpay.orders.fetch(razorpay_order_id);
 
@@ -375,6 +407,39 @@ router.post('/razorpay/verify', async (req, res) => {
     return res.json({ verified: true, order });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to verify Razorpay payment', error: err.message });
+  }
+});
+
+/**
+ * POST /api/payments/razorpay/cancel
+ * Marks an uncompleted Razorpay order as CANCELLED or FAILED when the modal is dismissed or fails.
+ */
+router.post('/razorpay/cancel', async (req, res) => {
+  try {
+    const { orderId, status, reason } = req.body;
+    if (!orderId) {
+      return res.status(400).json({ message: 'orderId is required' });
+    }
+    const nextStatus = status === 'FAILED' ? 'FAILED' : 'CANCELLED';
+
+    const order = await PaymentOrder.findOneAndUpdate(
+      {
+        razorpayOrderId: String(orderId).trim(),
+        userId: req.user._id,
+        status: 'PENDING',
+      },
+      {
+        $set: {
+          status: nextStatus,
+          rejectionReason: String(reason || (nextStatus === 'FAILED' ? 'Payment failed' : 'Cancelled by user')).trim(),
+        },
+      },
+      { new: true }
+    );
+
+    return res.json({ updated: Boolean(order), order });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to update cancelled order', error: err.message });
   }
 });
 

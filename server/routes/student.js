@@ -400,6 +400,19 @@ router.get('/test-series', async (req, res) => {
         (s.enrolledUsers || []).some((u) => String(u) === String(req.user._id));
 
       const latestPaymentOrder = latestOrderBySeries.get(String(s._id)) || null;
+      const isAwaitingManualVerification =
+        !isEnrolled &&
+        latestPaymentOrder?.method === 'UPI_MANUAL' &&
+        latestPaymentOrder?.status === 'PENDING';
+      const checkoutState = isEnrolled
+        ? 'enrolled'
+        : isAwaitingManualVerification
+          ? 'awaiting_verification'
+          : latestPaymentOrder?.status === 'FAILED'
+            ? 'failed'
+            : latestPaymentOrder?.status === 'CANCELLED'
+              ? 'cancelled'
+              : 'none';
 
       return {
         _id: s._id,
@@ -413,7 +426,8 @@ router.get('/test-series', async (req, res) => {
         originalPrice: Number(s.originalPrice || 0),
         thumbnailUrl: s.thumbnailUrl || '',
         isEnrolled,
-        hasPendingPayment: latestPaymentOrder?.status === 'PENDING',
+        hasPendingPayment: isAwaitingManualVerification,
+        checkoutState,
         latestPaymentOrder,
         tests: orderedTests,
       };
