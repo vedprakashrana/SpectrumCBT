@@ -65,6 +65,7 @@ export default function AdminTests() {
   });
   const [savingPlaylist, setSavingPlaylist] = useState(false);
   const [uploadingThumb, setUploadingThumb] = useState(false);
+  const [playlistModalError, setPlaylistModalError] = useState('');
 
   const [accessSeries, setAccessSeries] = useState(null);
   const [grantEmail, setGrantEmail] = useState('');
@@ -228,6 +229,7 @@ export default function AdminTests() {
   };
 
   const openCreatePlaylist = () => {
+    setPlaylistModalError('');
     setPlaylistForm({
       title: '',
       exam: 'JEE_MAIN',
@@ -243,6 +245,7 @@ export default function AdminTests() {
   };
 
   const openEditPlaylist = (series) => {
+    setPlaylistModalError('');
     setPlaylistForm({
       title: series.title,
       exam: series.exam,
@@ -260,6 +263,7 @@ export default function AdminTests() {
   const handleThumbnailUpload = async (file) => {
     if (!file) return;
     setUploadingThumb(true);
+    setPlaylistModalError('');
     setError('');
     try {
       const token = getStoredToken();
@@ -270,11 +274,15 @@ export default function AdminTests() {
         headers: { Authorization: `Bearer ${token}` },
         body: formData,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Thumbnail upload failed');
-      setPlaylistForm((prev) => ({ ...prev, thumbnailUrl: data.url || data.imageUrl || '' }));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || `Upload failed (${res.status})`);
+      const uploadedUrl = data.url || data.imageUrl || '';
+      if (!uploadedUrl) throw new Error('Server did not return an image URL');
+      setPlaylistForm((prev) => ({ ...prev, thumbnailUrl: uploadedUrl }));
     } catch (err) {
-      setError(err.message || 'Failed to upload thumbnail');
+      const msg = err.message || 'Failed to upload thumbnail';
+      setPlaylistModalError(msg);
+      setError(msg);
     } finally {
       setUploadingThumb(false);
     }
@@ -1281,6 +1289,11 @@ export default function AdminTests() {
             </div>
 
             <div className="space-y-4">
+              {playlistModalError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {playlistModalError}
+                </div>
+              )}
               {/* Thumbnail Upload */}
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">
@@ -1312,9 +1325,13 @@ export default function AdminTests() {
                     </span>
                     <input
                       type="file"
-                      accept="image/png,image/jpeg,image/webp"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
                       disabled={uploadingThumb}
-                      onChange={(e) => handleThumbnailUpload(e.target.files?.[0])}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        handleThumbnailUpload(file);
+                      }}
                       className="hidden"
                     />
                   </label>

@@ -37,13 +37,13 @@ const upload = multer({
 
 const uploadQuestionImage = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 },
+  limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter(_req, file, cb) {
-    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
     if (allowed.includes(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('Only JPG, JPEG, PNG, and WEBP images (max 5 MB) are allowed'));
+      cb(new Error('Only JPG, JPEG, PNG, WEBP, and GIF images (max 10 MB) are allowed'));
     }
   },
 });
