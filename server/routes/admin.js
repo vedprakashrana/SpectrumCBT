@@ -2157,7 +2157,10 @@ router.delete('/test-series/:seriesId', async (req, res) => {
 router.get('/payments', async (req, res) => {
   try {
     const filter = {};
-    if (req.query.status && ['PENDING', 'APPROVED', 'REJECTED', 'PAID'].includes(req.query.status)) {
+    if (
+      req.query.status &&
+      ['PENDING', 'APPROVED', 'REJECTED', 'PAID', 'FAILED'].includes(req.query.status)
+    ) {
       filter.status = req.query.status;
     }
 

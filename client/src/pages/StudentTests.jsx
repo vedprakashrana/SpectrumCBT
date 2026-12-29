@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
 import { STUDENT_NAV_ITEMS } from '../constants/studentNav';
+import { useAuth } from '../context/AuthContext';
 import { apiRequest, getStoredToken, API_BASE_URL } from '../services/api';
 import { getExamBadgeClass, getExamLabel } from '../utils/examBadge';
 
@@ -51,6 +52,7 @@ function getSeriesTypeBadgeClass(seriesType) {
 }
 
 export default function StudentTests() {
+  const { user } = useAuth();
   const [seriesList, setSeriesList] = useState([]);
   const [selectedSeriesId, setSelectedSeriesId] = useState(null);
   const [category, setCategory] = useState('all');
@@ -58,6 +60,7 @@ export default function StudentTests() {
   const [yearFilter, setYearFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [toast, setToast] = useState(null); // { type: 'success' | 'error', message: string }
   const [enrollingId, setEnrollingId] = useState(null);
   const [paidModalSeries, setPaidModalSeries] = useState(null);
   const [paymentConfig, setPaymentConfig] = useState({
@@ -154,14 +157,15 @@ export default function StudentTests() {
     }
   };
 
-  const handleRazorpayPay = async () => {
-    if (!paidModalSeries || razorpayLoading) return;
+  const handleRazorpayPay = async (targetSeries = paidModalSeries) => {
+    if (!targetSeries || razorpayLoading) return;
     setRazorpayLoading(true);
     setCheckoutError('');
+    setToast(null);
     try {
       const orderData = await apiRequest('/payments/razorpay/create-order', {
         method: 'POST',
-        body: JSON.stringify({ seriesId: paidModalSeries._id }),
+        body: JSON.stringify({ seriesId: targetSeries._id }),
       });
 
       if (!window.Razorpay) {
@@ -175,37 +179,65 @@ export default function StudentTests() {
       }
 
       const rzp = new window.Razorpay({
-        key: orderData.keyId,
+        key: orderData.keyId || import.meta.env.VITE_RAZORPAY_KEY_ID,
         amount: orderData.amount,
         currency: orderData.currency,
-        name: 'Spectrum CBT',
-        description: paidModalSeries.title,
+        name: 'Spectrum Career Institute',
+        description: targetSeries.title,
         order_id: orderData.orderId,
+        prefill: {
+          name: user?.name || '',
+          email: user?.email || '',
+        },
+        theme: { color: '#2563eb' },
+        modal: {
+          ondismiss: () => {
+            setToast({ type: 'error', message: 'Payment cancelled. You can retry anytime.' });
+          },
+        },
         handler: async (response) => {
           try {
             await apiRequest('/payments/razorpay/verify', {
               method: 'POST',
               body: JSON.stringify({
                 ...response,
-                seriesId: paidModalSeries._id,
+                seriesId: targetSeries._id,
               }),
             });
-            setSeriesList((prev) =>
-              prev.map((s) =>
-                s._id === paidModalSeries._id
-                  ? { ...s, isEnrolled: true, hasPendingPayment: false }
-                  : s
-              )
-            );
+            const refreshed = await apiRequest('/student/test-series').catch(() => null);
+            if (refreshed?.series) {
+              setSeriesList(refreshed.series);
+            } else {
+              setSeriesList((prev) =>
+                prev.map((s) =>
+                  s._id === targetSeries._id
+                    ? { ...s, isEnrolled: true, hasPendingPayment: false }
+                    : s
+                )
+              );
+            }
             setPaidModalSeries(null);
+            setToast({
+              type: 'success',
+              message: `Payment successful! "${targetSeries.title}" is now unlocked.`,
+            });
           } catch (err) {
-            setCheckoutError(err.message || 'Payment verification failed');
+            const msg = err.message || 'Payment verification failed';
+            setCheckoutError(msg);
+            setToast({ type: 'error', message: msg });
           }
         },
       });
+      rzp.on('payment.failed', (resp) => {
+        const msg = resp?.error?.description || 'Payment failed. Please try again.';
+        setCheckoutError(msg);
+        setToast({ type: 'error', message: msg });
+      });
       rzp.open();
     } catch (err) {
-      setCheckoutError(err.message || 'Unable to start Razorpay checkout');
+      const msg = err.message || 'Unable to start Razorpay checkout';
+      setCheckoutError(msg);
+      setToast({ type: 'error', message: msg });
     } finally {
       setRazorpayLoading(false);
     }
@@ -354,6 +386,25 @@ export default function StudentTests() {
         </div>
       )}
 
+      {toast && (
+        <div
+          className={`mb-4 flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-medium ${
+            toast.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-red-200 bg-red-50 text-red-700'
+          }`}
+        >
+          <span>{toast.message}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="ml-3 rounded p-1 hover:bg-black/5"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* Breadcrumb & Series Header when inside a Playlist */}
       {selectedSeries && (
         <div className="mb-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -491,7 +542,11 @@ export default function StudentTests() {
                 if (isEnrolled) {
                   setSelectedSeriesId(series._id);
                 } else if (isPaid && !isPending) {
-                  openCheckoutModal(series);
+                  if (paymentConfig.razorpayEnabled || import.meta.env.VITE_RAZORPAY_KEY_ID) {
+                    handleRazorpayPay(series);
+                  } else {
+                    openCheckoutModal(series);
+                  }
                 } else if (!isPaid) {
                   handleEnrollFree(series);
                 }
@@ -502,7 +557,7 @@ export default function StudentTests() {
                 key={series._id}
                 onClick={() => {
                   if (isEnrolled) setSelectedSeriesId(series._id);
-                  else if (isPaid && !isPending) openCheckoutModal(series);
+                  else if (isPaid && !isPending) handleCardAction();
                 }}
                 className={`group flex flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition-all hover:border-blue-300 hover:shadow-md ${
                   isEnrolled || (isPaid && !isPending) ? 'cursor-pointer' : ''
@@ -874,7 +929,7 @@ export default function StudentTests() {
                 <button
                   type="button"
                   disabled={razorpayLoading}
-                  onClick={handleRazorpayPay}
+                  onClick={() => handleRazorpayPay(paidModalSeries)}
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-60"
                 >
                   <CreditCard className="h-4 w-4 text-cyan-300" />

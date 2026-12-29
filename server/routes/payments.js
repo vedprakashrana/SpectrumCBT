@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const multer = require('multer');
+const Razorpay = require('razorpay');
 const TestSeries = require('../models/TestSeries');
 const Enrollment = require('../models/Enrollment');
 const PaymentOrder = require('../models/PaymentOrder');
@@ -166,31 +167,24 @@ router.post('/razorpay/create-order', async (req, res) => {
     if (!series) {
       return res.status(404).json({ message: 'Test series not found' });
     }
-    if (series.accessType !== 'PAID' || !series.price) {
+    if (series.accessType !== 'PAID' || !(series.price > 0)) {
       return res.status(400).json({ message: 'This test series does not require payment' });
     }
 
-    const amountPaise = Math.round(Number(series.price) * 100);
-    const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-
-    const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${auth}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        amount: amountPaise,
-        currency: 'INR',
-        receipt: `scbt_${String(series._id).slice(-8)}_${Date.now()}`,
-      }),
-    });
-    const rzpData = await rzpRes.json().catch(() => ({}));
-    if (!rzpRes.ok || !rzpData.id) {
-      return res.status(502).json({
-        message: rzpData.error?.description || 'Failed to create Razorpay order',
-      });
+    const alreadyEnrolled =
+      (series.enrolledUsers || []).some((u) => String(u) === String(req.user._id)) ||
+      Boolean(await Enrollment.exists({ userId: req.user._id, seriesId: series._id }));
+    if (alreadyEnrolled) {
+      return res.status(400).json({ message: 'Already enrolled in this test series' });
     }
+
+    const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
+    const amountPaise = Math.round(Number(series.price) * 100);
+    const rzpOrder = await razorpay.orders.create({
+      amount: amountPaise,
+      currency: 'INR',
+      receipt: `scbt_${String(series._id).slice(-8)}_${Date.now()}`,
+    });
 
     const order = await PaymentOrder.create({
       userId: req.user._id,
@@ -199,13 +193,13 @@ router.post('/razorpay/create-order', async (req, res) => {
       currency: 'INR',
       method: 'RAZORPAY',
       status: 'PENDING',
-      razorpayOrderId: rzpData.id,
+      razorpayOrderId: rzpOrder.id,
     });
 
     return res.status(201).json({
-      orderId: rzpData.id,
-      amount: amountPaise,
-      currency: 'INR',
+      orderId: rzpOrder.id,
+      amount: rzpOrder.amount,
+      currency: rzpOrder.currency,
       keyId,
       paymentOrderId: order._id,
     });
@@ -235,6 +229,16 @@ router.post('/razorpay/verify', async (req, res) => {
       .digest('hex');
 
     if (expectedSig !== razorpay_signature) {
+      await PaymentOrder.findOneAndUpdate(
+        { razorpayOrderId: razorpay_order_id, userId: req.user._id },
+        {
+          $set: {
+            status: 'FAILED',
+            razorpayPaymentId: razorpay_payment_id,
+            rejectionReason: 'Invalid payment signature',
+          },
+        }
+      );
       return res.status(400).json({ message: 'Invalid payment signature' });
     }
 
