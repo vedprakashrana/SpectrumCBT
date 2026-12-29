@@ -8,7 +8,11 @@ const PaymentOrder = require('../models/PaymentOrder');
 const SiteSettings = require('../models/SiteSettings');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const { CLOUDINARY_FOLDERS, uploadBufferToCloudinary } = require('../utils/cloudinary');
-const { getRazorpayEnv, timingSafeHexEqual } = require('../utils/razorpayConfig');
+const {
+  getRazorpayEnv,
+  isLiveRazorpayConfigured,
+  timingSafeHexEqual,
+} = require('../utils/razorpayConfig');
 
 const router = express.Router();
 
@@ -130,15 +134,15 @@ router.get('/config', async (_req, res) => {
       'Spectrum Career Institute, Giridih'
     ).trim();
     const upiQrUrl = (settings?.upiQrUrl || process.env.UPI_QR_URL || '').trim();
-    const razorpayKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
-    const razorpayEnabled = Boolean(razorpayKeyId && process.env.RAZORPAY_KEY_SECRET);
+    const { keyId } = getRazorpayEnv();
+    const razorpayEnabled = isLiveRazorpayConfigured();
 
     return res.json({
       upiId,
       upiName,
       upiQrUrl,
       razorpayEnabled,
-      razorpayKeyId: razorpayEnabled ? razorpayKeyId : '',
+      razorpayKeyId: razorpayEnabled ? keyId : '',
     });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to load payment config', error: err.message });
@@ -240,11 +244,10 @@ router.post('/manual', async (req, res) => {
  */
 router.post('/razorpay/create-order', async (req, res) => {
   try {
-    const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
-    const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-    if (!keyId || !keySecret) {
-      return res.status(501).json({
-        message: 'Razorpay is not configured yet. Please use UPI Manual payment.',
+    const { keyId, keySecret } = getRazorpayEnv();
+    if (!isLiveRazorpayConfigured()) {
+      return res.status(503).json({
+        message: 'Live Razorpay credentials (rzp_live_*) are not configured.',
       });
     }
 
@@ -302,10 +305,9 @@ router.post('/razorpay/create-order', async (req, res) => {
  */
 router.post('/razorpay/verify', async (req, res) => {
   try {
-    const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
-    const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-    if (!keyId || !keySecret) {
-      return res.status(501).json({ message: 'Razorpay is not configured' });
+    const { keyId, keySecret } = getRazorpayEnv();
+    if (!isLiveRazorpayConfigured()) {
+      return res.status(503).json({ message: 'Live Razorpay credentials are not configured.' });
     }
 
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature, seriesId } = req.body;

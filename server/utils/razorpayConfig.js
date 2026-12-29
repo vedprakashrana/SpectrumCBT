@@ -7,31 +7,30 @@ function getRazorpayEnv() {
   return { keyId, keySecret, webhookSecret };
 }
 
+function isLiveRazorpayConfigured() {
+  const { keyId, keySecret } = getRazorpayEnv();
+  return Boolean(keyId.startsWith('rzp_live_') && keySecret);
+}
+
 function warnIfRazorpayMisconfigured() {
   const { keyId, keySecret, webhookSecret } = getRazorpayEnv();
 
   if (!keyId || !keySecret) {
-    console.warn(
-      '[Razorpay] WARNING: RAZORPAY_KEY_ID or RAZORPAY_KEY_SECRET is missing. Online payments will return 501.'
+    console.error(
+      '[Razorpay] ERROR: RAZORPAY_KEY_ID or RAZORPAY_KEY_SECRET is missing. Live payments are disabled.'
     );
     return;
   }
 
-  const isLiveKey = keyId.startsWith('rzp_live_');
-  const isTestKey = keyId.startsWith('rzp_test_');
-  if (process.env.NODE_ENV === 'production' && isTestKey) {
-    console.warn(
-      '[Razorpay] WARNING: Running in production with a TEST key (rzp_test_*). Switch to rzp_live_* for live payments.'
-    );
-  } else if (!isLiveKey && !isTestKey) {
-    console.warn(
-      '[Razorpay] WARNING: RAZORPAY_KEY_ID does not start with rzp_live_ or rzp_test_.'
+  if (!keyId.startsWith('rzp_live_')) {
+    console.error(
+      '[Razorpay] ERROR: RAZORPAY_KEY_ID must start with "rzp_live_" for Live mode. Non-live keys are rejected.'
     );
   }
 
   if (!webhookSecret) {
-    console.warn(
-      '[Razorpay] WARNING: RAZORPAY_WEBHOOK_SECRET is not set. Webhook events (/api/payments/webhook) will be rejected.'
+    console.error(
+      '[Razorpay] ERROR: RAZORPAY_WEBHOOK_SECRET is missing. Webhook events (/api/payments/webhook) will be rejected.'
     );
   }
 }
@@ -50,6 +49,7 @@ function timingSafeHexEqual(expectedHex, actualHex) {
 
 module.exports = {
   getRazorpayEnv,
+  isLiveRazorpayConfigured,
   warnIfRazorpayMisconfigured,
   timingSafeHexEqual,
 };

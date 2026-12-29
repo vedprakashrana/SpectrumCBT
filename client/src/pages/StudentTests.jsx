@@ -548,7 +548,7 @@ export default function StudentTests() {
                 if (isEnrolled) {
                   setSelectedSeriesId(series._id);
                 } else if (isPaid && !isPending) {
-                  if (paymentConfig.razorpayEnabled || import.meta.env.VITE_RAZORPAY_KEY_ID) {
+                  if (paymentConfig.razorpayEnabled) {
                     handleRazorpayPay(series);
                   } else {
                     openCheckoutModal(series);
