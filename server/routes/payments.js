@@ -1,7 +1,5 @@
 const express = require('express');
 const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
 const multer = require('multer');
 const Razorpay = require('razorpay');
 const TestSeries = require('../models/TestSeries');
@@ -9,11 +7,9 @@ const Enrollment = require('../models/Enrollment');
 const PaymentOrder = require('../models/PaymentOrder');
 const SiteSettings = require('../models/SiteSettings');
 const { protect, authorizeRoles } = require('../middleware/auth');
-const { uploadBufferToCloudinary } = require('../utils/cloudinary');
+const { CLOUDINARY_FOLDERS, uploadBufferToCloudinary } = require('../utils/cloudinary');
 
 const router = express.Router();
-
-const PROOF_UPLOAD_DIR = path.join(__dirname, '..', 'uploads', 'payment_proofs');
 
 const uploadProof = multer({
   storage: multer.memoryStorage(),
@@ -58,7 +54,7 @@ router.get('/config', async (_req, res) => {
 
 /**
  * POST /api/payments/upload-proof
- * Uploads student payment screenshot to Cloudinary (or disk fallback).
+ * Uploads student payment screenshot directly to Cloudinary (no disk/MongoDB fallback).
  */
 router.post('/upload-proof', uploadProof.single('image'), async (req, res) => {
   try {
@@ -66,21 +62,18 @@ router.post('/upload-proof', uploadProof.single('image'), async (req, res) => {
       return res.status(400).json({ message: 'Please attach a payment screenshot' });
     }
 
-    const cloudinaryUrl = await uploadBufferToCloudinary(req.file, 'spectrum_cbt/payment_proofs');
-    if (cloudinaryUrl) {
-      return res.status(201).json({ proofUrl: cloudinaryUrl });
-    }
-
-    const ext = path.extname(req.file.originalname || '').toLowerCase();
-    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.png';
-    const filename = `proof-${Date.now()}-${Math.round(Math.random() * 1e6)}${safeExt}`;
-
-    fs.mkdirSync(PROOF_UPLOAD_DIR, { recursive: true });
-    fs.writeFileSync(path.join(PROOF_UPLOAD_DIR, filename), req.file.buffer);
-
-    return res.status(201).json({ proofUrl: `/uploads/payment_proofs/${filename}` });
+    const result = await uploadBufferToCloudinary(
+      req.file.buffer,
+      CLOUDINARY_FOLDERS.PAYMENT_PROOFS
+    );
+    return res.status(201).json({
+      success: true,
+      url: result.secure_url,
+      publicId: result.public_id,
+      proofUrl: result.secure_url,
+    });
   } catch (err) {
-    return res.status(500).json({ message: err.message || 'Failed to upload screenshot' });
+    return res.status(err.status || 500).json({ message: err.message || 'Failed to upload screenshot' });
   }
 });
 

@@ -264,14 +264,14 @@ export default function AdminTests() {
       const token = getStoredToken();
       const formData = new FormData();
       formData.append('image', file);
-      const res = await fetch(`${API_BASE_URL}/admin/upload-image`, {
+      const res = await fetch(`${API_BASE_URL}/admin/upload-image?folder=thumbnails`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
         body: formData,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Thumbnail upload failed');
-      setPlaylistForm((prev) => ({ ...prev, thumbnailUrl: data.imageUrl || '' }));
+      setPlaylistForm((prev) => ({ ...prev, thumbnailUrl: data.url || data.imageUrl || '' }));
     } catch (err) {
       setError(err.message || 'Failed to upload thumbnail');
     } finally {
@@ -463,14 +463,14 @@ export default function AdminTests() {
       const token = getStoredToken();
       const formData = new FormData();
       formData.append('image', file);
-      const res = await fetch(`${API_BASE_URL}/admin/upload-image`, {
+      const res = await fetch(`${API_BASE_URL}/admin/upload-image?folder=thumbnails`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
         body: formData,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'QR upload failed');
-      setUpiConfig((prev) => ({ ...prev, upiQrUrl: data.imageUrl || '' }));
+      setUpiConfig((prev) => ({ ...prev, upiQrUrl: data.url || data.imageUrl || '' }));
     } catch (err) {
       setError(err.message || 'Failed to upload QR image');
     } finally {

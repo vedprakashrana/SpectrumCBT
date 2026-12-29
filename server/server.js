@@ -10,6 +10,9 @@ const studentRoutes = require('./routes/student');
 const paymentRoutes = require('./routes/payments');
 const UploadedImage = require('./models/UploadedImage');
 const { protect, authorizeRoles } = require('./middleware/auth');
+const { warnIfCloudinaryMissing } = require('./utils/cloudinary');
+
+warnIfCloudinaryMissing();
 
 const app = express();
 

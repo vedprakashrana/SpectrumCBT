@@ -24,26 +24,15 @@ const {
 } = require('../services/pdfParserService');
 const { classifyTestStatus } = require('../utils/testStatus');
 const { normalizeSubjectName, detectStandardChapter } = require('../constants/ncertChapters');
+const {
+  resolveCloudinaryFolder,
+  uploadBufferToCloudinary,
+} = require('../utils/cloudinary');
 
 const router = express.Router();
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 20 * 1024 * 1024 },
-});
-
-const QUESTION_UPLOAD_DIR = path.join(__dirname, '..', 'uploads', 'questions');
-fs.mkdirSync(QUESTION_UPLOAD_DIR, { recursive: true });
-
-const questionImageStorage = multer.diskStorage({
-  destination(_req, _file, cb) {
-    fs.mkdirSync(QUESTION_UPLOAD_DIR, { recursive: true });
-    cb(null, QUESTION_UPLOAD_DIR);
-  },
-  filename(_req, file, cb) {
-    const ext = path.extname(file.originalname || '').toLowerCase();
-    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.png';
-    cb(null, `q-${Date.now()}-${Math.round(Math.random() * 1e6)}${safeExt}`);
-  },
 });
 
 const uploadQuestionImage = multer({
@@ -61,58 +50,10 @@ const uploadQuestionImage = multer({
 
 router.use(protect, authorizeRoles('admin'));
 
-function parseCloudinaryConfig() {
-  if (
-    process.env.CLOUDINARY_CLOUD_NAME &&
-    process.env.CLOUDINARY_API_KEY &&
-    process.env.CLOUDINARY_API_SECRET
-  ) {
-    return {
-      cloudName: process.env.CLOUDINARY_CLOUD_NAME,
-      apiKey: process.env.CLOUDINARY_API_KEY,
-      apiSecret: process.env.CLOUDINARY_API_SECRET,
-    };
-  }
-  if (process.env.CLOUDINARY_URL) {
-    const match = process.env.CLOUDINARY_URL.match(/^cloudinary:\/\/([^:]+):([^@]+)@(.+)$/);
-    if (match) {
-      return { apiKey: match[1], apiSecret: match[2], cloudName: match[3] };
-    }
-  }
-  return null;
-}
-
-async function uploadBufferToCloudinary(file) {
-  const cfg = parseCloudinaryConfig();
-  if (!cfg) return null;
-
-  const timestamp = Math.floor(Date.now() / 1000);
-  const folder = 'spectrum_cbt/questions';
-  const paramsToSign = `folder=${folder}&timestamp=${timestamp}${cfg.apiSecret}`;
-  const signature = crypto.createHash('sha1').update(paramsToSign).digest('hex');
-
-  const formData = new FormData();
-  const blob = new Blob([file.buffer], { type: file.mimetype || 'image/png' });
-  formData.append('file', blob, file.originalname || 'diagram.png');
-  formData.append('api_key', cfg.apiKey);
-  formData.append('timestamp', String(timestamp));
-  formData.append('folder', folder);
-  formData.append('signature', signature);
-
-  const response = await fetch(
-    `https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`,
-    { method: 'POST', body: formData }
-  );
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.secure_url) {
-    throw new Error(data.error?.message || 'Cloudinary upload failed');
-  }
-  return data.secure_url;
-}
-
 /**
  * POST /api/admin/upload-image
- * Uploads a diagram to Cloudinary (if configured) or disk without storing binary blobs in MongoDB.
+ * Uploads an image directly to Cloudinary via upload_stream (no MongoDB/disk fallback).
+ * Supports ?folder=thumbnails|questions|payment-proofs (default: spectrum-cbt/questions).
  */
 router.post('/upload-image', uploadQuestionImage.single('image'), async (req, res) => {
   try {
@@ -120,21 +61,17 @@ router.post('/upload-image', uploadQuestionImage.single('image'), async (req, re
       return res.status(400).json({ message: 'Please attach an image file' });
     }
 
-    const cloudinaryUrl = await uploadBufferToCloudinary(req.file);
-    if (cloudinaryUrl) {
-      return res.status(201).json({ imageUrl: cloudinaryUrl });
-    }
+    const folder = resolveCloudinaryFolder(req.query.folder || req.body?.folder || 'questions');
+    const result = await uploadBufferToCloudinary(req.file.buffer, folder);
 
-    const ext = path.extname(req.file.originalname || '').toLowerCase();
-    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.png';
-    const filename = `q-${Date.now()}-${Math.round(Math.random() * 1e6)}${safeExt}`;
-
-    fs.mkdirSync(QUESTION_UPLOAD_DIR, { recursive: true });
-    fs.writeFileSync(path.join(QUESTION_UPLOAD_DIR, filename), req.file.buffer);
-
-    return res.status(201).json({ imageUrl: `/uploads/questions/${filename}` });
+    return res.status(201).json({
+      success: true,
+      url: result.secure_url,
+      publicId: result.public_id,
+      imageUrl: result.secure_url,
+    });
   } catch (err) {
-    return res.status(500).json({ message: err.message || 'Failed to upload image' });
+    return res.status(err.status || 500).json({ message: err.message || 'Failed to upload image' });
   }
 });
 
