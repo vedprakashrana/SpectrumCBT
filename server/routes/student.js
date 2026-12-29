@@ -1,8 +1,10 @@
 const express = require('express');
 const Test = require('../models/Test');
+const TestSeries = require('../models/TestSeries');
 const TestAttempt = require('../models/TestAttempt');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const { classifyTestStatus } = require('../utils/testStatus');
+const { syncDefaultTestSeries } = require('../utils/testSeriesSync');
 
 const router = express.Router();
 
@@ -247,6 +249,54 @@ async function finalizeAttemptSubmission(attempt, test, incomingAnswers = null, 
  * Returns all Admin-published tests (including upcoming scheduled tests) with attempt status.
  * Auto-submits any expired in_progress attempts.
  */
+function enrichTestsForStudent(tests, attempts, now) {
+  const attemptsByTest = new Map();
+  for (const att of attempts) {
+    const tid = String(att.testId?._id || att.testId);
+    if (!attemptsByTest.has(tid)) attemptsByTest.set(tid, []);
+    attemptsByTest.get(tid).push(att);
+  }
+
+  return tests.map((t) => {
+    const testAttempts = attemptsByTest.get(String(t._id)) || [];
+    const { latest, attemptCount, canReattempt, nextReattemptAt } = getReattemptState(
+      testAttempts,
+      now.getTime()
+    );
+    const lifecycleStatus = classifyTestStatus(t, now);
+    return {
+      _id: t._id,
+      title: t.title,
+      exam: t.exam,
+      testType: t.testType,
+      year: t.year || null,
+      shift: t.shift || '',
+      durationMinutes: t.durationMinutes,
+      totalMarks: t.totalMarks,
+      questionCount: Array.isArray(t.questions) ? t.questions.length : 0,
+      startTime: t.startTime || null,
+      endTime: t.endTime || null,
+      isUpcoming: lifecycleStatus === 'upcoming',
+      lifecycleStatus,
+      attemptCount,
+      canReattempt,
+      nextReattemptAt,
+      latestAttempt: latest
+        ? {
+            _id: latest._id,
+            status: latest.status,
+            score: latest.score,
+            accuracy: latest.accuracy,
+            attemptNumber: latest.attemptNumber || 1,
+            isOfficialAttempt: latest.isOfficialAttempt !== false,
+            startedAt: latest.startedAt,
+            submittedAt: latest.submittedAt,
+          }
+        : null,
+    };
+  });
+}
+
 router.get('/tests', async (req, res) => {
   try {
     const now = new Date();
@@ -272,52 +322,7 @@ router.get('/tests', async (req, res) => {
       }
     }
 
-    const attemptsByTest = new Map();
-    for (const att of attempts) {
-      const tid = String(att.testId?._id || att.testId);
-      if (!attemptsByTest.has(tid)) attemptsByTest.set(tid, []);
-      attemptsByTest.get(tid).push(att);
-    }
-
-    const enrichedTests = tests.map((t) => {
-      const testAttempts = attemptsByTest.get(String(t._id)) || [];
-      const { latest, attemptCount, canReattempt, nextReattemptAt } = getReattemptState(
-        testAttempts,
-        now.getTime()
-      );
-      const lifecycleStatus = classifyTestStatus(t, now);
-      return {
-        _id: t._id,
-        title: t.title,
-        exam: t.exam,
-        testType: t.testType,
-        year: t.year || null,
-        shift: t.shift || '',
-        durationMinutes: t.durationMinutes,
-        totalMarks: t.totalMarks,
-        questionCount: Array.isArray(t.questions) ? t.questions.length : 0,
-        startTime: t.startTime || null,
-        endTime: t.endTime || null,
-        isUpcoming: lifecycleStatus === 'upcoming',
-        lifecycleStatus,
-        attemptCount,
-        canReattempt,
-        nextReattemptAt,
-        latestAttempt: latest
-          ? {
-              _id: latest._id,
-              status: latest.status,
-              score: latest.score,
-              accuracy: latest.accuracy,
-              attemptNumber: latest.attemptNumber || 1,
-              isOfficialAttempt: latest.isOfficialAttempt !== false,
-              startedAt: latest.startedAt,
-              submittedAt: latest.submittedAt,
-            }
-          : null,
-      };
-    });
-
+    const enrichedTests = enrichTestsForStudent(tests, attempts, now);
     const submittedAttempts = attempts.filter((a) => a.status === 'submitted');
 
     return res.json({
@@ -326,6 +331,63 @@ router.get('/tests', async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to load student tests', error: err.message });
+  }
+});
+
+/**
+ * GET /api/student/test-series
+ * Returns published TestSeries playlists with ordered, enriched tests.
+ */
+router.get('/test-series', async (req, res) => {
+  try {
+    await syncDefaultTestSeries({ onlyIfEmpty: true });
+
+    const now = new Date();
+    const [seriesList, tests, attempts] = await Promise.all([
+      TestSeries.find({ isPublished: true }).sort({ createdAt: 1 }),
+      Test.find({
+        status: 'published',
+        isCustomPractice: { $ne: true },
+        $or: [{ endTime: { $exists: false } }, { endTime: null }, { endTime: { $gte: now } }],
+      }),
+      TestAttempt.find({ studentId: req.user._id })
+        .sort({ createdAt: -1 })
+        .populate('testId', 'title exam totalMarks durationMinutes'),
+    ]);
+
+    for (const att of attempts) {
+      if (att.status === 'in_progress' && att.testId) {
+        if (computeRemainingSeconds(att.testId, att) <= 0) {
+          const fullTest = await Test.findById(att.testId._id).populate('questions');
+          if (fullTest) {
+            await finalizeAttemptSubmission(att, fullTest);
+          }
+        }
+      }
+    }
+
+    const enrichedTests = enrichTestsForStudent(tests, attempts, now);
+    const testMap = new Map(enrichedTests.map((t) => [String(t._id), t]));
+
+    const series = seriesList.map((s) => {
+      const orderedTests = (s.testIds || [])
+        .map((id) => testMap.get(String(id)))
+        .filter(Boolean);
+
+      return {
+        _id: s._id,
+        title: s.title,
+        exam: s.exam,
+        seriesType: s.seriesType,
+        description: s.description || '',
+        isPublished: s.isPublished,
+        tests: orderedTests,
+      };
+    });
+
+    return res.json({ series });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load test series', error: err.message });
   }
 });
 

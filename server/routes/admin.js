@@ -6,8 +6,10 @@ const multer = require('multer');
 const User = require('../models/User');
 const Question = require('../models/Question');
 const Test = require('../models/Test');
+const TestSeries = require('../models/TestSeries');
 const TestAttempt = require('../models/TestAttempt');
 const { protect, authorizeRoles } = require('../middleware/auth');
+const { syncDefaultTestSeries } = require('../utils/testSeriesSync');
 const {
   generateQuestions,
   regenerateQuestion,
@@ -1167,6 +1169,7 @@ router.delete('/tests/:testId', async (req, res) => {
       return res.status(404).json({ message: 'Test not found' });
     }
     const deletedAttempts = await TestAttempt.deleteMany({ testId: test._id });
+    await TestSeries.updateMany({}, { $pull: { testIds: test._id } });
     return res.json({
       message: 'Test permanently deleted',
       deletedTestId: test._id,
@@ -1894,5 +1897,124 @@ async function handleBatchImport(req, res) {
 
 router.post('/pyq/batch-import', upload.array('files', 50), handleBatchImport);
 router.post('/tests/import-json', upload.array('files', 50), handleBatchImport);
+
+// ---------------------------------------------------------------------------
+// Test Series (Playlist) Management
+// ---------------------------------------------------------------------------
+
+/**
+ * GET /api/admin/test-series
+ * Auto-groups unassigned tests on first load and returns all playlists.
+ */
+router.get('/test-series', async (_req, res) => {
+  try {
+    await syncDefaultTestSeries({ onlyIfEmpty: true });
+    const series = await TestSeries.find()
+      .sort({ createdAt: 1 })
+      .populate('testIds', 'title exam testType year shift durationMinutes totalMarks status startTime endTime questions');
+    return res.json({ series });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load test series', error: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/test-series/auto-group
+ * Groups any currently unassigned tests into default playlists.
+ */
+router.post('/test-series/auto-group', async (_req, res) => {
+  try {
+    const result = await syncDefaultTestSeries({ onlyIfEmpty: false });
+    const series = await TestSeries.find()
+      .sort({ createdAt: 1 })
+      .populate('testIds', 'title exam testType year shift durationMinutes totalMarks status startTime endTime questions');
+    return res.json({ ...result, series });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to auto-group tests', error: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/test-series
+ */
+router.post('/test-series', async (req, res) => {
+  try {
+    const { title, exam, seriesType, description, testIds, isPublished } = req.body;
+    if (!title || !String(title).trim()) {
+      return res.status(400).json({ message: 'Playlist title is required' });
+    }
+    const normalizedExam = ['JEE_MAIN', 'JEE_ADVANCED', 'NEET'].includes(exam)
+      ? exam
+      : 'JEE_MAIN';
+    const normalizedType = ['FULL_LENGTH', 'PYQ', 'CUSTOM'].includes(seriesType)
+      ? seriesType
+      : 'FULL_LENGTH';
+
+    const created = await TestSeries.create({
+      title: String(title).trim(),
+      exam: normalizedExam,
+      seriesType: normalizedType,
+      description: String(description || '').trim(),
+      testIds: Array.isArray(testIds) ? testIds : [],
+      isPublished: isPublished !== undefined ? Boolean(isPublished) : true,
+      createdBy: req.user._id,
+    });
+
+    const populated = await TestSeries.findById(created._id).populate(
+      'testIds',
+      'title exam testType year shift durationMinutes totalMarks status startTime endTime questions'
+    );
+    return res.status(201).json({ series: populated });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to create playlist', error: err.message });
+  }
+});
+
+/**
+ * PUT /api/admin/test-series/:seriesId
+ */
+router.put('/test-series/:seriesId', async (req, res) => {
+  try {
+    const { title, exam, seriesType, description, testIds, isPublished } = req.body;
+    const updates = {};
+    if (title !== undefined) updates.title = String(title).trim();
+    if (['JEE_MAIN', 'JEE_ADVANCED', 'NEET'].includes(exam)) updates.exam = exam;
+    if (['FULL_LENGTH', 'PYQ', 'CUSTOM'].includes(seriesType)) updates.seriesType = seriesType;
+    if (description !== undefined) updates.description = String(description).trim();
+    if (Array.isArray(testIds)) updates.testIds = testIds;
+    if (isPublished !== undefined) updates.isPublished = Boolean(isPublished);
+
+    const updated = await TestSeries.findByIdAndUpdate(
+      req.params.seriesId,
+      { $set: updates },
+      { new: true }
+    ).populate(
+      'testIds',
+      'title exam testType year shift durationMinutes totalMarks status startTime endTime questions'
+    );
+
+    if (!updated) {
+      return res.status(404).json({ message: 'Playlist not found' });
+    }
+    return res.json({ series: updated });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to update playlist', error: err.message });
+  }
+});
+
+/**
+ * DELETE /api/admin/test-series/:seriesId
+ */
+router.delete('/test-series/:seriesId', async (req, res) => {
+  try {
+    const deleted = await TestSeries.findByIdAndDelete(req.params.seriesId);
+    if (!deleted) {
+      return res.status(404).json({ message: 'Playlist not found' });
+    }
+    return res.json({ message: 'Playlist deleted', deletedId: deleted._id });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to delete playlist', error: err.message });
+  }
+});
 
 module.exports = router;
