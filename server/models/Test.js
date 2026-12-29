@@ -18,6 +18,21 @@ const testSchema = new mongoose.Schema(
       enum: ['FULL_MOCK', 'PART_TEST', 'CHAPTER_TEST', 'PYQ'],
       default: 'FULL_MOCK',
     },
+    category: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    isPYQ: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    source: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     year: {
       type: Number,
     },

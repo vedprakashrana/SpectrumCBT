@@ -527,8 +527,13 @@ export default function AdminQuestions() {
               {q.questionType}
             </span>
             <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-              +{q.marks ?? 4} / -{q.negativeMarks ?? 1}
+              +{q.marks ?? 4} / {(q.negativeMarks ?? 1) > 0 ? `-${q.negativeMarks ?? 1}` : '0'}
             </span>
+            {(q.isPYQ || q.category === 'PYQ') && (
+              <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-inset ring-amber-200">
+                PYQ{q.source ? ` • ${q.source}` : ''}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">

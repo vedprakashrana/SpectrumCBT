@@ -102,6 +102,21 @@ const questionSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    category: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    isPYQ: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    source: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     isAiGenerated: {
       type: Boolean,
       default: false,

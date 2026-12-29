@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const multer = require('multer');
@@ -6,7 +7,6 @@ const User = require('../models/User');
 const Question = require('../models/Question');
 const Test = require('../models/Test');
 const TestAttempt = require('../models/TestAttempt');
-const UploadedImage = require('../models/UploadedImage');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const {
   generateQuestions,
@@ -56,33 +56,76 @@ const uploadQuestionImage = multer({
 
 router.use(protect, authorizeRoles('admin'));
 
+function parseCloudinaryConfig() {
+  if (
+    process.env.CLOUDINARY_CLOUD_NAME &&
+    process.env.CLOUDINARY_API_KEY &&
+    process.env.CLOUDINARY_API_SECRET
+  ) {
+    return {
+      cloudName: process.env.CLOUDINARY_CLOUD_NAME,
+      apiKey: process.env.CLOUDINARY_API_KEY,
+      apiSecret: process.env.CLOUDINARY_API_SECRET,
+    };
+  }
+  if (process.env.CLOUDINARY_URL) {
+    const match = process.env.CLOUDINARY_URL.match(/^cloudinary:\/\/([^:]+):([^@]+)@(.+)$/);
+    if (match) {
+      return { apiKey: match[1], apiSecret: match[2], cloudName: match[3] };
+    }
+  }
+  return null;
+}
+
+async function uploadBufferToCloudinary(file) {
+  const cfg = parseCloudinaryConfig();
+  if (!cfg) return null;
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const folder = 'spectrum_cbt/questions';
+  const paramsToSign = `folder=${folder}&timestamp=${timestamp}${cfg.apiSecret}`;
+  const signature = crypto.createHash('sha1').update(paramsToSign).digest('hex');
+
+  const formData = new FormData();
+  const blob = new Blob([file.buffer], { type: file.mimetype || 'image/png' });
+  formData.append('file', blob, file.originalname || 'diagram.png');
+  formData.append('api_key', cfg.apiKey);
+  formData.append('timestamp', String(timestamp));
+  formData.append('folder', folder);
+  formData.append('signature', signature);
+
+  const response = await fetch(
+    `https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`,
+    { method: 'POST', body: formData }
+  );
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.secure_url) {
+    throw new Error(data.error?.message || 'Cloudinary upload failed');
+  }
+  return data.secure_url;
+}
+
 /**
  * POST /api/admin/upload-image
- * Upload a single diagram/photo for a question, option, or solution.
- * Persists to MongoDB (survives ephemeral container redeploys) and local disk.
+ * Uploads a diagram to Cloudinary (if configured) or disk without storing binary blobs in MongoDB.
  */
 router.post('/upload-image', uploadQuestionImage.single('image'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ message: 'Please attach an image file' });
     }
+
+    const cloudinaryUrl = await uploadBufferToCloudinary(req.file);
+    if (cloudinaryUrl) {
+      return res.status(201).json({ imageUrl: cloudinaryUrl });
+    }
+
     const ext = path.extname(req.file.originalname || '').toLowerCase();
     const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.png';
     const filename = `q-${Date.now()}-${Math.round(Math.random() * 1e6)}${safeExt}`;
 
-    await UploadedImage.create({
-      filename,
-      mimeType: req.file.mimetype || 'image/png',
-      data: req.file.buffer,
-    });
-
-    // Also write to local disk as cache
-    try {
-      fs.mkdirSync(QUESTION_UPLOAD_DIR, { recursive: true });
-      fs.writeFileSync(path.join(QUESTION_UPLOAD_DIR, filename), req.file.buffer);
-    } catch {
-      // Non-fatal if disk is read-only
-    }
+    fs.mkdirSync(QUESTION_UPLOAD_DIR, { recursive: true });
+    fs.writeFileSync(path.join(QUESTION_UPLOAD_DIR, filename), req.file.buffer);
 
     return res.status(201).json({ imageUrl: `/uploads/questions/${filename}` });
   } catch (err) {
@@ -596,7 +639,7 @@ router.post('/ai/translate-test/:testId', async (req, res) => {
  */
 router.get('/questions', async (req, res) => {
   try {
-    const { exam, subject, chapter, difficulty, questionType, search, limit } = req.query;
+    const { exam, subject, chapter, difficulty, questionType, category, isPYQ, search, limit } = req.query;
     const filter = {};
 
     if (exam) filter.exam = exam;
@@ -604,6 +647,9 @@ router.get('/questions', async (req, res) => {
     if (chapter) filter.chapter = new RegExp(`^${String(chapter).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
     if (difficulty) filter.difficulty = difficulty;
     if (questionType) filter.questionType = questionType;
+    if (category) filter.category = new RegExp(`^${String(category).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+    if (isPYQ === 'true') filter.isPYQ = true;
+    if (isPYQ === 'false') filter.isPYQ = { $ne: true };
     if (search && String(search).trim()) {
       const regex = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       filter.$or = [{ questionText: regex }, { chapter: regex }, { conceptTag: regex }, { subject: regex }];
@@ -1385,6 +1431,9 @@ async function importSinglePyqPaper({ paper, userId, defaultStatus = 'draft' }) 
     year,
     shift = '',
     chapter: defaultChapter = '',
+    category: paperCategory = '',
+    isPYQ: paperIsPYQ,
+    source: paperSource = '',
     durationMinutes = 180,
     totalMarks,
     startTime,
@@ -1413,6 +1462,13 @@ async function importSinglePyqPaper({ paper, userId, defaultStatus = 'draft' }) 
   const testType = ['FULL_MOCK', 'PART_TEST', 'CHAPTER_TEST', 'PYQ'].includes(rawTestType)
     ? rawTestType
     : 'FULL_MOCK';
+  const resolvedIsPyq =
+    Boolean(paperIsPYQ) ||
+    String(paperCategory).trim().toUpperCase() === 'PYQ' ||
+    testType === 'PYQ';
+  const resolvedPaperCategory =
+    String(paperCategory || '').trim() || (resolvedIsPyq ? 'PYQ' : testType);
+  const resolvedPaperSource = String(paperSource || '').trim();
 
   if (!title || !String(title).trim()) {
     throw new Error('Paper title is required');
@@ -1541,6 +1597,9 @@ async function importSinglePyqPaper({ paper, userId, defaultStatus = 'draft' }) 
       negativeMarks: resolvedNegativeMarks,
       partialMarking: Boolean(raw.partialMarking),
       partialMarkingRule: String(raw.partialMarkingRule || '').trim(),
+      category: String(raw.category || resolvedPaperCategory || '').trim(),
+      isPYQ: raw.isPYQ !== undefined ? Boolean(raw.isPYQ) : resolvedIsPyq,
+      source: String(raw.source || resolvedPaperSource || '').trim(),
       isAiGenerated: false,
       createdBy: userId,
     });
@@ -1573,6 +1632,9 @@ async function importSinglePyqPaper({ paper, userId, defaultStatus = 'draft' }) 
     title: String(title).trim(),
     exam,
     testType,
+    category: resolvedPaperCategory,
+    isPYQ: resolvedIsPyq,
+    ...(resolvedPaperSource ? { source: resolvedPaperSource } : {}),
     ...(testType === 'PYQ' && year ? { year: Number(year) } : {}),
     ...(testType === 'PYQ' && shift ? { shift: String(shift).trim() } : {}),
     ...(startTime ? { startTime: new Date(startTime) } : {}),
