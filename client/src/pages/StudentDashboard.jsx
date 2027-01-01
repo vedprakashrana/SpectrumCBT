@@ -140,10 +140,10 @@ export default function StudentDashboard() {
   }, [tests, examFocus]);
 
   const isStudent = user?.role === 'student';
-  const isPremium = Boolean(user?.isPremium);
   const hasCustomPractice = Boolean(
     user?.hasCustomPractice ?? user?.capabilities?.customPractice
   );
+  const isAdminRevoked = user?.adminGrantStatus === 'revoked';
 
   const liveCount = tests.filter(
     (t) => !t.isUpcoming && t.latestAttempt?.status !== 'submitted'
@@ -196,32 +196,20 @@ export default function StudentDashboard() {
 
         <div className="flex flex-wrap items-center gap-2">
           {hasCustomPractice ? (
-            <>
-              <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200">
-                <Crown className="h-3.5 w-3.5 text-amber-300" />
-                {user?.activePlan || 'Premium'} Active
-              </span>
-              <Link
-                to="/student/practice"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-300/35 bg-cyan-500/20 px-3.5 py-2 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/30"
-              >
-                Open Custom Practice
-              </Link>
-            </>
-          ) : isPremium ? (
-            <>
-              <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200">
-                <Crown className="h-3.5 w-3.5 text-amber-300" />
-                {user?.activePlan || 'Premium'} Active
-              </span>
-              <Link
-                to="/student/practice"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-400/30 bg-slate-800/60 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
-              >
-                <Lock className="h-3.5 w-3.5 text-amber-300" />
-                Custom Practice Locked (Admin)
-              </Link>
-            </>
+            <Link
+              to="/student/practice"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-300/35 bg-cyan-500/20 px-3.5 py-2 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/30"
+            >
+              Open Custom Practice
+            </Link>
+          ) : isStudent && isAdminRevoked ? (
+            <Link
+              to="/student/practice"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-400/30 bg-slate-800/60 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+            >
+              <Lock className="h-3.5 w-3.5 text-amber-300" />
+              Custom Practice Locked (Admin)
+            </Link>
           ) : isStudent ? (
             <Link
               to="/student/practice"

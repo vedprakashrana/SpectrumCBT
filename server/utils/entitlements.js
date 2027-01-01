@@ -174,7 +174,7 @@ async function resolveUserEntitlements(user) {
     paidTestSeriesAll || paidTestSeriesIds.length > 0
   );
 
-  const isPremium = Boolean(customPractice || hasAnyPaidNotes || hasAnyPaidTestSeries);
+  const isPremium = Boolean(customPractice);
 
   const hasRazorpayPurchase = Boolean(
     razorpayCustomPractice ||
@@ -197,16 +197,11 @@ async function resolveUserEntitlements(user) {
   const source =
     sources.length === 0 ? 'none' : sources[0];
 
-  const activeCount = [customPractice, hasAnyPaidNotes, hasAnyPaidTestSeries].filter(
-    Boolean
-  ).length;
-  const activePlan = !isPremium
-    ? 'Free'
-    : customPractice && paidNotesAll && paidTestSeriesAll
-      ? 'Full Premium'
-      : activeCount >= 1
-        ? 'Premium'
-        : 'Free';
+  const activePlan = isPremium
+    ? 'Premium'
+    : hasAnyPaidNotes || hasAnyPaidTestSeries
+      ? 'Enrolled'
+      : 'Free';
 
   return {
     isPremium,

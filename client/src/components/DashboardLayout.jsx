@@ -12,11 +12,12 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
 
   const practicePrice = user?.practicePriceInr || 99;
   const isStudent = user?.role === 'student';
-  const isPremium = Boolean(user?.isPremium);
   const capabilities = user?.capabilities || {};
   const hasCustomPractice = Boolean(user?.hasCustomPractice ?? capabilities.customPractice);
   const hasPaidNotes = Boolean(user?.hasPaidNotes ?? capabilities.hasAnyPaidNotes);
   const hasPaidTestSeries = Boolean(user?.hasPaidTestSeries ?? capabilities.hasAnyPaidTestSeries);
+  const isPremium = hasCustomPractice;
+  const hasOtherEnrollments = !isPremium && (hasPaidNotes || hasPaidTestSeries);
   const expiryLabel = user?.entitlementExpiresAt
     ? new Date(user.entitlementExpiresAt).toLocaleDateString('en-IN', {
         day: '2-digit',
@@ -151,7 +152,13 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
               >
                 <p className="font-bold text-slate-900">{user?.name}</p>
                 <p className="text-blue-600 font-semibold">
-                  {isStudent ? (isPremium ? 'Premium Active' : `Free Plan • Upgrade ₹${practicePrice}`) : 'Admin'}
+                  {isStudent
+                    ? isPremium
+                      ? 'Premium Active'
+                      : hasOtherEnrollments
+                        ? 'Enrolled'
+                        : `Free Plan • Upgrade ₹${practicePrice}`
+                    : 'Admin'}
                 </p>
               </button>
               <button
@@ -180,6 +187,11 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200">
                   <Crown className="h-3.5 w-3.5 text-amber-500" />
                   Premium Active{expiryLabel ? ` • Till ${expiryLabel}` : ''}
+                </span>
+              ) : hasOtherEnrollments ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700 ring-1 ring-inset ring-blue-200">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Enrolled
                 </span>
               ) : (
                 <Link
@@ -233,6 +245,11 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
                   <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
                     <Crown className="h-3.5 w-3.5 text-amber-500" />
                     Premium Active
+                  </span>
+                ) : hasOtherEnrollments ? (
+                  <span className="inline-flex items-center gap-1 font-bold text-blue-700">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Enrolled
                   </span>
                 ) : (
                   <Link
