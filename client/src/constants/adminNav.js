@@ -5,6 +5,7 @@ import {
   FileUp,
   Database,
   FileCheck2,
+  BookOpen,
 } from 'lucide-react';
 
 export const ADMIN_NAV_ITEMS = [
@@ -14,4 +15,5 @@ export const ADMIN_NAV_ITEMS = [
   { label: 'Import PDF', path: '/admin/import-pdf', icon: FileUp },
   { label: 'Question Bank', path: '/admin/questions', icon: Database },
   { label: 'Test Manager', path: '/admin/tests', icon: FileCheck2 },
+  { label: 'Notes Manager', path: '/admin/notes', icon: BookOpen },
 ];

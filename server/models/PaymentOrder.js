@@ -11,7 +11,15 @@ const paymentOrderSchema = new mongoose.Schema(
     seriesId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'TestSeries',
-      required: true,
+      required: false,
+      default: null,
+      index: true,
+    },
+    notePlaylistId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'NotePlaylist',
+      required: false,
+      default: null,
       index: true,
     },
     amount: {

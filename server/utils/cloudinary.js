@@ -5,6 +5,7 @@ const CLOUDINARY_FOLDERS = {
   QUESTIONS: 'spectrum-cbt/questions',
   PAYMENT_PROOFS: 'spectrum-cbt/payment-proofs',
   MIGRATED: 'spectrum-cbt/migrated',
+  NOTES: 'spectrum-cbt/notes',
 };
 
 function getCloudinaryCredentials() {
@@ -64,6 +65,9 @@ function resolveCloudinaryFolder(folderKey) {
   if (normalized === 'migrated' || normalized === 'spectrum-cbt/migrated') {
     return CLOUDINARY_FOLDERS.MIGRATED;
   }
+  if (normalized === 'notes' || normalized === 'spectrum-cbt/notes') {
+    return CLOUDINARY_FOLDERS.NOTES;
+  }
   return CLOUDINARY_FOLDERS.QUESTIONS;
 }
 
@@ -107,10 +111,73 @@ async function uploadBufferToCloudinary(
   });
 }
 
+/**
+ * Uploads a PDF buffer privately (type: 'authenticated') to Cloudinary with page inspection.
+ * Returns { public_id, pageCount }.
+ */
+async function uploadNotePdfToCloudinary(buffer, folder = CLOUDINARY_FOLDERS.NOTES) {
+  const client = configureCloudinary();
+  if (!buffer || buffer.length === 0) {
+    const err = new Error('Empty PDF buffer provided for upload');
+    err.status = 400;
+    throw err;
+  }
+
+  return new Promise((resolve, reject) => {
+    const stream = client.uploader.upload_stream(
+      {
+        folder,
+        resource_type: 'image',
+        type: 'authenticated',
+        format: 'pdf',
+        pages: true,
+      },
+      (error, result) => {
+        if (error || !result?.public_id) {
+          const err = new Error(error?.message || 'Cloudinary PDF upload failed');
+          err.status = 500;
+          return reject(err);
+        }
+        return resolve({
+          public_id: result.public_id,
+          pageCount: Math.max(1, Number(result.pages) || 1),
+        });
+      }
+    );
+    stream.end(buffer);
+  });
+}
+
+function getSignedNotePageUrl(publicId, pageNo = 1) {
+  const client = configureCloudinary();
+  return client.url(publicId, {
+    resource_type: 'image',
+    type: 'authenticated',
+    sign_url: true,
+    page: Number(pageNo) || 1,
+    format: 'png',
+    quality: 'auto',
+    width: 1400,
+    crop: 'limit',
+    secure: true,
+  });
+}
+
+async function deleteNoteAssetFromCloudinary(publicId) {
+  if (!publicId) return;
+  const client = configureCloudinary();
+  await client.uploader
+    .destroy(publicId, { resource_type: 'image', type: 'authenticated' })
+    .catch(() => {});
+}
+
 module.exports = {
   CLOUDINARY_FOLDERS,
   isCloudinaryConfigured,
   warnIfCloudinaryMissing,
   resolveCloudinaryFolder,
   uploadBufferToCloudinary,
+  uploadNotePdfToCloudinary,
+  getSignedNotePageUrl,
+  deleteNoteAssetFromCloudinary,
 };

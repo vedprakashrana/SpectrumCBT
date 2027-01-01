@@ -8,6 +8,7 @@ const authRoutes = require('./routes/auth');
 const adminRoutes = require('./routes/admin');
 const studentRoutes = require('./routes/student');
 const paymentRoutes = require('./routes/payments');
+const noteRoutes = require('./routes/notes');
 const UploadedImage = require('./models/UploadedImage');
 const { protect, authorizeRoles } = require('./middleware/auth');
 const { warnIfCloudinaryMissing } = require('./utils/cloudinary');
@@ -56,6 +57,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/student', studentRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/notes', noteRoutes);
 
 app.get('/api/admin/ping', protect, authorizeRoles('admin'), (req, res) => {
   res.json({ message: 'Admin access verified', user: req.user });

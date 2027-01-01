@@ -10,8 +10,10 @@ import AdminImportPdf from './pages/AdminImportPdf';
 import AdminTestReview from './pages/AdminTestReview';
 import AdminQuestions from './pages/AdminQuestions';
 import AdminTests from './pages/AdminTests';
+import AdminNotes from './pages/AdminNotes';
 import StudentDashboard from './pages/StudentDashboard';
 import StudentTests from './pages/StudentTests';
+import StudentNotes from './pages/StudentNotes';
 import StudentResultsList from './pages/StudentResultsList';
 import StudentResult from './pages/StudentResult';
 import ExamInterface from './pages/ExamInterface';
@@ -60,11 +62,13 @@ export default function App() {
             <Route path="/admin/question-bank" element={<AdminQuestions />} />
             <Route path="/admin/tests" element={<AdminTests />} />
             <Route path="/admin/tests/:testId/review" element={<AdminTestReview />} />
+            <Route path="/admin/notes" element={<AdminNotes />} />
           </Route>
 
           <Route element={<ProtectedRoute allowedRoles={['student', 'admin']} />}>
             <Route path="/student/dashboard" element={<StudentDashboard />} />
             <Route path="/student/tests" element={<StudentTests />} />
+            <Route path="/student/notes" element={<StudentNotes />} />
             <Route path="/student/results" element={<StudentResultsList />} />
             <Route path="/student/results/:attemptId" element={<StudentResult />} />
             <Route path="/exam/:testId/instructions" element={<ExamInstructions />} />

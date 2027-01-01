@@ -4,6 +4,8 @@ const multer = require('multer');
 const Razorpay = require('razorpay');
 const TestSeries = require('../models/TestSeries');
 const Enrollment = require('../models/Enrollment');
+const NotePlaylist = require('../models/NotePlaylist');
+const NoteEnrollment = require('../models/NoteEnrollment');
 const PaymentOrder = require('../models/PaymentOrder');
 const SiteSettings = require('../models/SiteSettings');
 const { protect, authorizeRoles } = require('../middleware/auth');
@@ -56,6 +58,20 @@ async function unlockSeriesForOrder(order, paymentId) {
     await TestSeries.updateOne(
       { _id: order.seriesId },
       { $addToSet: { enrolledUsers: order.userId } }
+    );
+  }
+
+  if (order.notePlaylistId && order.userId) {
+    await NoteEnrollment.findOneAndUpdate(
+      { studentId: order.userId, playlistId: order.notePlaylistId },
+      {
+        $set: {
+          paymentOrderId: order._id,
+          status: 'enrolled',
+          enrolledAt: new Date(),
+        },
+      },
+      { upsert: true, new: true }
     );
   }
 
@@ -251,50 +267,91 @@ router.post('/razorpay/create-order', async (req, res) => {
       });
     }
 
-    const { seriesId } = req.body;
-    const series = await TestSeries.findOne({ _id: seriesId, isPublished: true });
-    if (!series) {
-      return res.status(404).json({ message: 'Test series not found' });
-    }
-    const priceInr = Number(series.price);
-    if (series.accessType !== 'PAID' || !Number.isFinite(priceInr) || priceInr <= 0) {
-      return res.status(400).json({ message: 'This test series does not require payment' });
-    }
+    const { seriesId, notePlaylistId } = req.body;
+    let priceInr = 0;
+    let targetType = 'series';
+    let targetId = seriesId;
 
-    const alreadyEnrolled =
-      (series.enrolledUsers || []).some((u) => String(u) === String(req.user._id)) ||
-      Boolean(await Enrollment.exists({ userId: req.user._id, seriesId: series._id }));
-    if (alreadyEnrolled) {
-      return res.status(400).json({ message: 'Already enrolled in this test series' });
-    }
-
-    // Mark any prior abandoned/pending Razorpay attempts for this series as cancelled before creating a fresh order
-    await PaymentOrder.updateMany(
-      {
-        userId: req.user._id,
-        seriesId: series._id,
-        method: 'RAZORPAY',
-        status: 'PENDING',
-      },
-      {
-        $set: {
-          status: 'CANCELLED',
-          rejectionReason: 'Superseded by new checkout attempt',
-        },
+    if (notePlaylistId) {
+      targetType = 'notes';
+      targetId = notePlaylistId;
+      const notePl = await NotePlaylist.findOne({ _id: notePlaylistId, isPublished: true });
+      if (!notePl) {
+        return res.status(404).json({ message: 'Notes playlist not found' });
       }
-    );
+      priceInr = Number(notePl.price);
+      if (notePl.accessType !== 'paid' || !Number.isFinite(priceInr) || priceInr <= 0) {
+        return res.status(400).json({ message: 'This notes playlist does not require payment' });
+      }
+      const alreadyNoteEnrolled = Boolean(
+        await NoteEnrollment.exists({
+          studentId: req.user._id,
+          playlistId: notePl._id,
+          status: 'enrolled',
+        })
+      );
+      if (alreadyNoteEnrolled) {
+        return res.status(400).json({ message: 'Already enrolled in this notes playlist' });
+      }
+      await PaymentOrder.updateMany(
+        {
+          userId: req.user._id,
+          notePlaylistId: notePl._id,
+          method: 'RAZORPAY',
+          status: 'PENDING',
+        },
+        {
+          $set: {
+            status: 'CANCELLED',
+            rejectionReason: 'Superseded by new checkout attempt',
+          },
+        }
+      );
+    } else {
+      const series = await TestSeries.findOne({ _id: seriesId, isPublished: true });
+      if (!series) {
+        return res.status(404).json({ message: 'Test series not found' });
+      }
+      priceInr = Number(series.price);
+      if (series.accessType !== 'PAID' || !Number.isFinite(priceInr) || priceInr <= 0) {
+        return res.status(400).json({ message: 'This test series does not require payment' });
+      }
+
+      const alreadyEnrolled =
+        (series.enrolledUsers || []).some((u) => String(u) === String(req.user._id)) ||
+        Boolean(await Enrollment.exists({ userId: req.user._id, seriesId: series._id }));
+      if (alreadyEnrolled) {
+        return res.status(400).json({ message: 'Already enrolled in this test series' });
+      }
+
+      await PaymentOrder.updateMany(
+        {
+          userId: req.user._id,
+          seriesId: series._id,
+          method: 'RAZORPAY',
+          status: 'PENDING',
+        },
+        {
+          $set: {
+            status: 'CANCELLED',
+            rejectionReason: 'Superseded by new checkout attempt',
+          },
+        }
+      );
+    }
 
     const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
     const amountPaise = Math.round(priceInr * 100);
     const rzpOrder = await razorpay.orders.create({
       amount: amountPaise,
       currency: 'INR',
-      receipt: `scbt_${String(series._id).slice(-8)}_${Date.now()}`,
+      receipt: `scbt_${targetType === 'notes' ? 'n' : 's'}_${String(targetId).slice(-8)}_${Date.now()}`,
     });
 
     const order = await PaymentOrder.create({
       userId: req.user._id,
-      seriesId: series._id,
+      seriesId: targetType === 'series' ? targetId : null,
+      notePlaylistId: targetType === 'notes' ? targetId : null,
       amount: priceInr,
       amountPaise,
       currency: 'INR',
@@ -326,7 +383,7 @@ router.post('/razorpay/verify', async (req, res) => {
       return res.status(503).json({ message: 'Live Razorpay credentials are not configured.' });
     }
 
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, seriesId } = req.body;
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, seriesId, notePlaylistId } = req.body;
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return res.status(400).json({ message: 'Missing Razorpay verification parameters' });
     }
@@ -364,13 +421,24 @@ router.post('/razorpay/verify', async (req, res) => {
       return res.json({ verified: true, alreadyProcessed: true, order });
     }
 
-    const targetSeriesId = order.seriesId || seriesId;
-    const series = await TestSeries.findById(targetSeriesId);
-    if (!series) {
-      return res.status(404).json({ message: 'Test series not found' });
+    let expectedPriceInr = 0;
+    const targetNotePlaylistId = order.notePlaylistId || notePlaylistId;
+    if (targetNotePlaylistId) {
+      const notePl = await NotePlaylist.findById(targetNotePlaylistId);
+      if (!notePl) {
+        return res.status(404).json({ message: 'Notes playlist not found' });
+      }
+      expectedPriceInr = Number(notePl.price);
+    } else {
+      const targetSeriesId = order.seriesId || seriesId;
+      const series = await TestSeries.findById(targetSeriesId);
+      if (!series) {
+        return res.status(404).json({ message: 'Test series not found' });
+      }
+      expectedPriceInr = Number(series.price);
     }
 
-    const expectedPaise = Math.round(Number(series.price) * 100);
+    const expectedPaise = Math.round(expectedPriceInr * 100);
     // Mark any prior abandoned/pending Razorpay attempts for this series as cancelled before creating a fresh order
     await PaymentOrder.updateMany(
       {
