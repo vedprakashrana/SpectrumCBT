@@ -12,6 +12,7 @@ const PaymentOrder = require('../models/PaymentOrder');
 const SiteSettings = require('../models/SiteSettings');
 const PracticeBuilderConfig = require('../models/PracticeBuilderConfig');
 const StudentEntitlement = require('../models/StudentEntitlement');
+const EntitlementAuditLog = require('../models/EntitlementAuditLog');
 const NotePlaylist = require('../models/NotePlaylist');
 const TestAttempt = require('../models/TestAttempt');
 const { protect, authorizeRoles } = require('../middleware/auth');
@@ -159,32 +160,75 @@ router.post('/tests/import-pdf', upload.single('pdf'), async (req, res) => {
 
 /**
  * GET /api/admin/students
- * Returns all registered students with name, email, targetExam, and submitted attempt counts
+ * Returns registered student accounts with summary KPIs, entitlements, last transaction,
+ * search/filter support, and optional pagination.
  */
-router.get('/students', async (_req, res) => {
+router.get('/students', async (req, res) => {
   try {
-    const [students, attemptCounts] = await Promise.all([
+    const [students, attemptCounts, latestOrders] = await Promise.all([
       User.find({ role: 'student' })
-        .select('name email targetExam createdAt')
+        .select('name email targetExam isVerified createdAt')
         .sort({ createdAt: -1 })
         .lean(),
       TestAttempt.aggregate([
         { $match: { status: 'submitted' } },
         { $group: { _id: '$studentId', count: { $sum: 1 } } },
       ]),
+      PaymentOrder.aggregate([
+        { $sort: { createdAt: -1 } },
+        {
+          $group: {
+            _id: '$userId',
+            doc: {
+              $first: {
+                _id: '$_id',
+                amount: '$amount',
+                currency: '$currency',
+                method: '$method',
+                status: '$status',
+                purchaseType: '$purchaseType',
+                razorpayPaymentId: '$razorpayPaymentId',
+                utrOrTxnId: '$utrOrTxnId',
+                createdAt: '$createdAt',
+              },
+            },
+          },
+        },
+      ]),
     ]);
 
     const attemptMap = new Map(attemptCounts.map((a) => [String(a._id), a.count]));
-    const enriched = await Promise.all(
+    const orderMap = new Map(latestOrders.map((o) => [String(o._id), o.doc]));
+
+    const nowMs = Date.now();
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+
+    let premiumCount = 0;
+    let freeCount = 0;
+    let expiringSoonCount = 0;
+
+    const allEnriched = await Promise.all(
       students.map(async (s) => {
         const ent = await resolveUserEntitlements(s);
+        if (ent.isPremium) premiumCount += 1;
+        else freeCount += 1;
+
+        if (ent.expiresAt) {
+          const expMs = new Date(ent.expiresAt).getTime();
+          if (expMs > nowMs && expMs - nowMs <= sevenDaysMs) {
+            expiringSoonCount += 1;
+          }
+        }
+
         return {
           _id: s._id,
           name: s.name,
           email: s.email,
           targetExam: s.targetExam || 'JEE_MAIN',
+          isVerified: s.isVerified !== false,
           attemptCount: attemptMap.get(String(s._id)) || 0,
           createdAt: s.createdAt,
+          lastTransaction: orderMap.get(String(s._id)) || null,
           entitlements: {
             isPremium: ent.isPremium,
             activePlan: ent.activePlan,
@@ -199,7 +243,63 @@ router.get('/students', async (_req, res) => {
       })
     );
 
-    return res.json({ students: enriched });
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const plan = String(req.query.plan || 'all').toLowerCase();
+    const source = String(req.query.source || 'all').toLowerCase();
+    const capability = String(req.query.capability || 'all');
+
+    const filtered = allEnriched.filter((s) => {
+      if (search) {
+        const matchName = String(s.name || '').toLowerCase().includes(search);
+        const matchEmail = String(s.email || '').toLowerCase().includes(search);
+        if (!matchName && !matchEmail) return false;
+      }
+      if (plan === 'premium' && !s.entitlements.isPremium) return false;
+      if (plan === 'free' && s.entitlements.isPremium) return false;
+
+      if (source !== 'all') {
+        const sources = s.entitlements.sources || [];
+        if (source === 'none') {
+          if (sources.length > 0) return false;
+        } else if (!sources.includes(source) && s.entitlements.source !== source) {
+          return false;
+        }
+      }
+
+      if (capability !== 'all') {
+        const caps = s.entitlements.capabilities || {};
+        if (capability === 'customPractice' && !caps.customPractice) return false;
+        if (capability === 'paidNotes' && !caps.hasAnyPaidNotes) return false;
+        if (capability === 'paidTestSeries' && !caps.hasAnyPaidTestSeries) return false;
+      }
+
+      return true;
+    });
+
+    const hasPagination = req.query.page !== undefined || req.query.limit !== undefined;
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 15));
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const pagedStudents = hasPagination
+      ? filtered.slice((page - 1) * limit, page * limit)
+      : filtered;
+
+    return res.json({
+      summary: {
+        totalAccounts: allEnriched.length,
+        premiumCount,
+        freeCount,
+        expiringSoonCount,
+      },
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+      },
+      students: pagedStudents,
+    });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to load students', error: err.message });
   }
@@ -2405,6 +2505,25 @@ router.put('/entitlements/:userId', async (req, res) => {
     );
 
     const entitlements = await resolveUserEntitlements(student);
+    const auditReason = String(req.body.reason || notes || '').trim();
+    const auditTime = new Date();
+    await EntitlementAuditLog.create({
+      adminId: req.user._id,
+      targetUserId: student._id,
+      action: 'grant',
+      reason: auditReason,
+      capabilities: {
+        customPractice: Boolean(customPractice),
+        paidNotes: Boolean(paidNotes) || (Array.isArray(paidNotePlaylistIds) && paidNotePlaylistIds.length > 0),
+        paidTestSeries: Boolean(paidTestSeries) || (Array.isArray(paidTestSeriesIds) && paidTestSeriesIds.length > 0),
+      },
+      expiresAt: parsedExpiresAt,
+      timestamp: auditTime,
+    });
+    console.info(
+      `[EntitlementAudit] action=grant adminId=${req.user._id} targetUserId=${student._id} timestamp=${auditTime.toISOString()} reason=${JSON.stringify(auditReason)}`
+    );
+
     return res.json({
       message: `Entitlements saved for ${student.name}`,
       student,
@@ -2446,6 +2565,25 @@ router.post('/entitlements/:userId/revoke', async (req, res) => {
     );
 
     const entitlements = await resolveUserEntitlements(student);
+    const auditReason = String(req.body?.reason || '').trim();
+    const auditTime = new Date();
+    await EntitlementAuditLog.create({
+      adminId: req.user._id,
+      targetUserId: student._id,
+      action: 'revoke',
+      reason: auditReason,
+      capabilities: {
+        customPractice: false,
+        paidNotes: false,
+        paidTestSeries: false,
+      },
+      expiresAt: null,
+      timestamp: auditTime,
+    });
+    console.info(
+      `[EntitlementAudit] action=revoke adminId=${req.user._id} targetUserId=${student._id} timestamp=${auditTime.toISOString()} reason=${JSON.stringify(auditReason)}`
+    );
+
     return res.json({
       message: `Admin access revoked for ${student.name}`,
       student,

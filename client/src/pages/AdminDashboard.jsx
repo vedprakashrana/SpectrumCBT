@@ -89,6 +89,72 @@ export default function AdminDashboard() {
   const [entitlementSaving, setEntitlementSaving] = useState(false);
   const [entitlementFeedback, setEntitlementFeedback] = useState({ type: '', text: '' });
 
+  // Student Accounts & Premium Overview
+  const [accountsSummary, setAccountsSummary] = useState({
+    totalAccounts: 0,
+    premiumCount: 0,
+    freeCount: 0,
+    expiringSoonCount: 0,
+  });
+  const [accounts, setAccounts] = useState([]);
+  const [accountsPagination, setAccountsPagination] = useState({
+    page: 1,
+    limit: 10,
+    total: 0,
+    totalPages: 1,
+  });
+  const [accountsLoading, setAccountsLoading] = useState(true);
+  const [accountsError, setAccountsError] = useState('');
+  const [accountFilters, setAccountFilters] = useState({
+    search: '',
+    plan: 'all',
+    source: 'all',
+    capability: 'all',
+    page: 1,
+  });
+
+  const loadAccounts = async (filters = accountFilters) => {
+    setAccountsLoading(true);
+    setAccountsError('');
+    try {
+      const params = new URLSearchParams({
+        page: String(filters.page || 1),
+        limit: '10',
+        plan: filters.plan || 'all',
+        source: filters.source || 'all',
+        capability: filters.capability || 'all',
+      });
+      if (filters.search?.trim()) {
+        params.set('search', filters.search.trim());
+      }
+      const data = await apiRequest(`/admin/students?${params.toString()}`);
+      setAccountsSummary(
+        data.summary || {
+          totalAccounts: 0,
+          premiumCount: 0,
+          freeCount: 0,
+          expiringSoonCount: 0,
+        }
+      );
+      setAccounts(data.students || []);
+      setAccountsPagination(
+        data.pagination || { page: 1, limit: 10, total: 0, totalPages: 1 }
+      );
+    } catch (err) {
+      setAccountsError(err.message || 'Failed to load student accounts');
+    } finally {
+      setAccountsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadAccounts(accountFilters);
+    }, accountFilters.search ? 250 : 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountFilters]);
+
   const openEntitlementModal = async (student) => {
     setSelectedStudent(student);
     setEntitlementModalOpen(true);
@@ -138,6 +204,7 @@ export default function AdminDashboard() {
         method: 'PUT',
         body: JSON.stringify({
           ...entitlementForm,
+          reason: entitlementForm.notes || 'Admin grant/update',
           expiresAt: entitlementForm.expiresAt || null,
         }),
       });
@@ -147,6 +214,7 @@ export default function AdminDashboard() {
           s._id === selectedStudent._id ? { ...s, entitlements: res.entitlements } : s
         )
       );
+      loadAccounts(accountFilters);
       setEntitlementFeedback({
         type: 'success',
         text: res.message || 'Entitlements saved successfully',
@@ -168,6 +236,9 @@ export default function AdminDashboard() {
     try {
       const res = await apiRequest(`/admin/entitlements/${selectedStudent._id}/revoke`, {
         method: 'POST',
+        body: JSON.stringify({
+          reason: entitlementForm.notes || 'Admin revoked access',
+        }),
       });
       setEntitlementDetails(res.entitlements);
       setEntitlementForm({
@@ -184,6 +255,7 @@ export default function AdminDashboard() {
           s._id === selectedStudent._id ? { ...s, entitlements: res.entitlements } : s
         )
       );
+      loadAccounts(accountFilters);
       setEntitlementFeedback({
         type: 'success',
         text: res.message || 'Admin access revoked',
@@ -723,6 +795,315 @@ export default function AdminDashboard() {
         </div>
       </div>
 
+      {/* Student Accounts & Premium Overview */}
+      <div
+        id="accounts-overview"
+        className="mt-8 rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden"
+      >
+        <div className="border-b border-slate-200 px-6 py-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Student Accounts &amp; Premium Overview
+              </h3>
+              <p className="text-xs text-slate-500">
+                Monitor all registered student accounts, plans, active permissions, and manage access
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadAccounts(accountFilters)}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Refresh
+            </button>
+          </div>
+
+          {/* 4 Summary KPI Pills */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+              <p className="text-[11px] font-semibold text-slate-500">Total Accounts</p>
+              <p className="mt-0.5 text-xl font-bold text-slate-900">
+                {accountsSummary.totalAccounts}
+              </p>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5">
+              <p className="text-[11px] font-semibold text-emerald-700">Premium Accounts</p>
+              <p className="mt-0.5 text-xl font-bold text-emerald-800">
+                {accountsSummary.premiumCount}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+              <p className="text-[11px] font-semibold text-slate-500">Free Accounts</p>
+              <p className="mt-0.5 text-xl font-bold text-slate-700">
+                {accountsSummary.freeCount}
+              </p>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-3.5 py-2.5">
+              <p className="text-[11px] font-semibold text-amber-800">Expiring Soon (7d)</p>
+              <p className="mt-0.5 text-xl font-bold text-amber-900">
+                {accountsSummary.expiringSoonCount}
+              </p>
+            </div>
+          </div>
+
+          {/* Search & Filters */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={accountFilters.search}
+                onChange={(e) =>
+                  setAccountFilters((prev) => ({ ...prev, search: e.target.value, page: 1 }))
+                }
+                placeholder="Search student name or email..."
+                className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-700 placeholder-slate-400 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={accountFilters.plan}
+              onChange={(e) =>
+                setAccountFilters((prev) => ({ ...prev, plan: e.target.value, page: 1 }))
+              }
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+            >
+              <option value="all">All Plans</option>
+              <option value="premium">Premium</option>
+              <option value="free">Free</option>
+            </select>
+
+            <select
+              value={accountFilters.source}
+              onChange={(e) =>
+                setAccountFilters((prev) => ({ ...prev, source: e.target.value, page: 1 }))
+              }
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+            >
+              <option value="all">All Sources</option>
+              <option value="razorpay">Razorpay</option>
+              <option value="admin_grant">Admin Grant</option>
+              <option value="none">None</option>
+            </select>
+
+            <select
+              value={accountFilters.capability}
+              onChange={(e) =>
+                setAccountFilters((prev) => ({ ...prev, capability: e.target.value, page: 1 }))
+              }
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+            >
+              <option value="all">All Capabilities</option>
+              <option value="customPractice">Custom Practice</option>
+              <option value="paidNotes">Paid Notes</option>
+              <option value="paidTestSeries">Paid Test Series</option>
+            </select>
+          </div>
+        </div>
+
+        {accountsError && (
+          <div className="m-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">
+            {accountsError}
+          </div>
+        )}
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="px-6 py-3">Student</th>
+                <th className="px-6 py-3">Plan &amp; Source</th>
+                <th className="px-6 py-3">Active Permissions</th>
+                <th className="px-6 py-3">Validity / Expiry</th>
+                <th className="px-6 py-3">Last Transaction</th>
+                <th className="px-6 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {accountsLoading ? (
+                <tr>
+                  <td colSpan={6} className="px-6 py-10 text-center text-slate-500">
+                    Loading student accounts...
+                  </td>
+                </tr>
+              ) : accounts.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-6 py-10 text-center text-slate-500">
+                    No student accounts match the selected filters.
+                  </td>
+                </tr>
+              ) : (
+                accounts.map((acc) => {
+                  const ent = acc.entitlements || {};
+                  const caps = ent.capabilities || {};
+                  const isPrem = Boolean(ent.isPremium);
+                  const expDate = ent.expiresAt ? new Date(ent.expiresAt) : null;
+                  const isExpiringSoon =
+                    expDate &&
+                    expDate.getTime() > Date.now() &&
+                    expDate.getTime() - Date.now() <= 7 * 24 * 60 * 60 * 1000;
+                  const tx = acc.lastTransaction;
+
+                  return (
+                    <tr key={acc._id} className="hover:bg-slate-50/70">
+                      <td className="px-6 py-3.5">
+                        <div className="flex items-center gap-2">
+                          <p className="font-semibold text-slate-900">{acc.name}</p>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              acc.targetExam === 'NEET'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-blue-50 text-blue-700'
+                            }`}
+                          >
+                            {acc.targetExam === 'NEET' ? 'NEET' : 'JEE'}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+                          <span>{acc.email}</span>
+                          <span
+                            className={`rounded px-1.5 py-0.2 text-[10px] font-semibold ${
+                              acc.isVerified
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-amber-50 text-amber-700'
+                            }`}
+                          >
+                            {acc.isVerified ? 'Verified' : 'Unverified'}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-6 py-3.5 whitespace-nowrap">
+                        <div className="flex flex-col items-start gap-1">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                              isPrem
+                                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'
+                                : 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200'
+                            }`}
+                          >
+                            {isPrem ? 'Premium' : 'Free'}
+                          </span>
+                          <span className="text-[11px] font-medium text-slate-500">
+                            {ent.sources?.length > 0
+                              ? ent.sources
+                                  .map((src) => (src === 'razorpay' ? 'Razorpay' : 'Admin Grant'))
+                                  .join(' + ')
+                              : 'none'}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-6 py-3.5">
+                        {isPrem ? (
+                          <div className="flex flex-wrap gap-1">
+                            {caps.customPractice && (
+                              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-inset ring-amber-200">
+                                customPractice
+                              </span>
+                            )}
+                            {caps.hasAnyPaidNotes && (
+                              <span className="rounded-full bg-cyan-50 px-2 py-0.5 text-[10px] font-bold text-cyan-800 ring-1 ring-inset ring-cyan-200">
+                                paidNotes
+                              </span>
+                            )}
+                            {caps.hasAnyPaidTestSeries && (
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800 ring-1 ring-inset ring-emerald-200">
+                                paidTestSeries
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-6 py-3.5 text-xs whitespace-nowrap">
+                        {expDate ? (
+                          <span
+                            className={`font-semibold ${
+                              isExpiringSoon ? 'text-amber-700' : 'text-slate-700'
+                            }`}
+                          >
+                            {expDate.toLocaleDateString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })}
+                            {isExpiringSoon ? ' (Soon)' : ''}
+                          </span>
+                        ) : isPrem ? (
+                          <span className="font-medium text-slate-500">No Expiry</span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-6 py-3.5 text-xs text-slate-600 whitespace-nowrap">
+                        {tx ? (
+                          <div>
+                            <p className="font-semibold text-slate-800">
+                              ₹{tx.amount} • {tx.status}
+                            </p>
+                            <p className="text-[11px] text-slate-400">
+                              {tx.razorpayPaymentId || tx.utrOrTxnId || tx.method}
+                            </p>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-6 py-3.5 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => openEntitlementModal(acc)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          Manage Access
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pagination Footer */}
+        {accountsPagination.total > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/50 px-6 py-3 text-xs text-slate-600">
+            <span>
+              Page <strong>{accountsPagination.page}</strong> of{' '}
+              <strong>{accountsPagination.totalPages}</strong> ({accountsPagination.total} accounts)
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={accountsPagination.page <= 1}
+                onClick={() =>
+                  setAccountFilters((prev) => ({ ...prev, page: Math.max(1, prev.page - 1) }))
+                }
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={accountsPagination.page >= accountsPagination.totalPages}
+                onClick={() =>
+                  setAccountFilters((prev) => ({
+                    ...prev,
+                    page: Math.min(accountsPagination.totalPages, prev.page + 1),
+                  }))
+                }
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Registered Students Modal */}
       {showStudentsModal && (
         <div
@@ -1127,7 +1508,7 @@ export default function AdminDashboard() {
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-slate-700">
-                        Admin Note (Optional)
+                        Reason / Audit Note (Logged)
                       </label>
                       <input
                         type="text"
