@@ -526,6 +526,14 @@ router.get('/tests/:testId/instructions', async (req, res) => {
       return res.status(404).json({ message: 'Published test not found' });
     }
 
+    if (
+      test.isCustomPractice &&
+      String(test.createdBy) !== String(req.user._id) &&
+      req.user.role !== 'admin'
+    ) {
+      return res.status(403).json({ message: 'You do not have access to this custom practice test' });
+    }
+
     const existingAttempts = await TestAttempt.find({
       testId: test._id,
       studentId: req.user._id,
@@ -610,6 +618,14 @@ router.post('/tests/:testId/start', async (req, res) => {
 
     if (!test) {
       return res.status(404).json({ message: 'Published test not found' });
+    }
+
+    if (
+      test.isCustomPractice &&
+      String(test.createdBy) !== String(req.user._id) &&
+      req.user.role !== 'admin'
+    ) {
+      return res.status(403).json({ message: 'You do not have access to this custom practice test' });
     }
 
     if (test.startTime && new Date(test.startTime) > now) {
