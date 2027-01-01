@@ -7,6 +7,10 @@ const NoteEnrollment = require('../models/NoteEnrollment');
 const PaymentOrder = require('../models/PaymentOrder');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const {
+  resolveUserEntitlements,
+  canAccessPaidNotePlaylist,
+} = require('../utils/entitlements');
+const {
   CLOUDINARY_FOLDERS,
   uploadNotePdfToCloudinary,
   getSignedNotePageUrl,
@@ -39,7 +43,7 @@ router.use(protect);
  */
 router.get('/playlists', authorizeRoles('student', 'admin'), async (req, res) => {
   try {
-    const [playlists, noteCounts, enrollments, paymentOrders] = await Promise.all([
+    const [playlists, noteCounts, enrollments, paymentOrders, entitlements] = await Promise.all([
       NotePlaylist.find({ isPublished: true }).sort({ order: 1, createdAt: -1 }).lean(),
       NoteItem.aggregate([
         { $match: { isPublished: true } },
@@ -58,6 +62,7 @@ router.get('/playlists', authorizeRoles('student', 'admin'), async (req, res) =>
       })
         .sort({ createdAt: -1 })
         .lean(),
+      resolveUserEntitlements(req.user),
     ]);
 
     const countMap = new Map(noteCounts.map((c) => [String(c._id), c]));
@@ -73,7 +78,9 @@ router.get('/playlists', authorizeRoles('student', 'admin'), async (req, res) =>
       const enroll = enrollMap.get(String(pl._id));
       const latestOrder = latestOrderMap.get(String(pl._id));
       const isEnrolled =
-        req.user.role === 'admin' || enroll?.status === 'enrolled';
+        req.user.role === 'admin' ||
+        enroll?.status === 'enrolled' ||
+        (pl.accessType === 'paid' && canAccessPaidNotePlaylist(entitlements, pl._id));
 
       let enrollmentStatus = 'none';
       if (isEnrolled) enrollmentStatus = 'enrolled';
@@ -111,7 +118,7 @@ router.get('/playlists/:playlistId', authorizeRoles('student', 'admin'), async (
       return res.status(404).json({ message: 'Notes playlist not found' });
     }
 
-    const [notes, enroll] = await Promise.all([
+    const [notes, enroll, entitlements] = await Promise.all([
       NoteItem.find({
         playlistId: playlist._id,
         ...(req.user.role === 'admin' ? {} : { isPublished: true }),
@@ -123,21 +130,22 @@ router.get('/playlists/:playlistId', authorizeRoles('student', 'admin'), async (
         studentId: req.user._id,
         playlistId: playlist._id,
       }).lean(),
+      resolveUserEntitlements(req.user),
     ]);
 
     const isEnrolled =
       req.user.role === 'admin' ||
       playlist.accessType === 'free' ||
-      enroll?.status === 'enrolled';
+      enroll?.status === 'enrolled' ||
+      canAccessPaidNotePlaylist(entitlements, playlist._id);
 
     return res.json({
       playlist: {
         ...playlist,
         isEnrolled,
-        enrollmentStatus:
-          req.user.role === 'admin' || enroll?.status === 'enrolled'
-            ? 'enrolled'
-            : enroll?.status || 'none',
+        enrollmentStatus: isEnrolled
+          ? 'enrolled'
+          : enroll?.status || 'none',
       },
       notes,
     });
@@ -210,14 +218,18 @@ router.get('/:noteId/pages/:pageNo', authorizeRoles('student', 'admin'), async (
     }
 
     if (req.user.role !== 'admin' && playlist.accessType === 'paid') {
-      const enroll = await NoteEnrollment.findOne({
-        studentId: req.user._id,
-        playlistId: playlist._id,
-        status: 'enrolled',
-      }).lean();
+      const [enroll, entitlements] = await Promise.all([
+        NoteEnrollment.findOne({
+          studentId: req.user._id,
+          playlistId: playlist._id,
+          status: 'enrolled',
+        }).lean(),
+        resolveUserEntitlements(req.user),
+      ]);
 
       const allowPreview = Boolean(note.isPreview);
-      if (!enroll && !allowPreview) {
+      const hasCapability = canAccessPaidNotePlaylist(entitlements, playlist._id);
+      if (!enroll && !hasCapability && !allowPreview) {
         return res.status(403).json({
           message: 'Payment required to read this paid notes playlist.',
           requiresPayment: true,

@@ -7,6 +7,10 @@ const TestAttempt = require('../models/TestAttempt');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const { classifyTestStatus } = require('../utils/testStatus');
 const { syncDefaultTestSeries } = require('../utils/testSeriesSync');
+const {
+  resolveUserEntitlements,
+  canAccessPaidTestSeries,
+} = require('../utils/entitlements');
 
 const router = express.Router();
 
@@ -345,7 +349,7 @@ router.get('/test-series', async (req, res) => {
     await syncDefaultTestSeries({ onlyIfEmpty: true });
 
     const now = new Date();
-    const [seriesList, tests, attempts, enrollments, paymentOrders] = await Promise.all([
+    const [seriesList, tests, attempts, enrollments, paymentOrders, entitlements] = await Promise.all([
       TestSeries.find({ isPublished: true }).sort({ createdAt: 1 }),
       Test.find({
         status: 'published',
@@ -357,6 +361,7 @@ router.get('/test-series', async (req, res) => {
         .populate('testId', 'title exam totalMarks durationMinutes'),
       Enrollment.find({ userId: req.user._id }).select('seriesId'),
       PaymentOrder.find({ userId: req.user._id }).sort({ createdAt: -1 }),
+      resolveUserEntitlements(req.user),
     ]);
 
     const enrolledSeriesIds = new Set(enrollments.map((e) => String(e.seriesId)));
@@ -397,7 +402,8 @@ router.get('/test-series', async (req, res) => {
       const isEnrolled =
         req.user.role === 'admin' ||
         enrolledSeriesIds.has(String(s._id)) ||
-        (s.enrolledUsers || []).some((u) => String(u) === String(req.user._id));
+        (s.enrolledUsers || []).some((u) => String(u) === String(req.user._id)) ||
+        (s.accessType === 'PAID' && canAccessPaidTestSeries(entitlements, s._id));
 
       const latestPaymentOrder = latestOrderBySeries.get(String(s._id)) || null;
       const isAwaitingManualVerification =
@@ -643,14 +649,20 @@ router.post('/tests/:testId/start', async (req, res) => {
       });
       const paidSeries = containingSeries.filter((s) => s.accessType === 'PAID');
       if (paidSeries.length > 0 && !containingSeries.some((s) => s.accessType !== 'PAID')) {
-        const hasEnrollmentDoc = await Enrollment.exists({
-          userId: req.user._id,
-          seriesId: { $in: paidSeries.map((s) => s._id) },
-        });
+        const [hasEnrollmentDoc, entitlements] = await Promise.all([
+          Enrollment.exists({
+            userId: req.user._id,
+            seriesId: { $in: paidSeries.map((s) => s._id) },
+          }),
+          resolveUserEntitlements(req.user),
+        ]);
         const inEnrolledArray = paidSeries.some((s) =>
           (s.enrolledUsers || []).some((u) => String(u) === String(req.user._id))
         );
-        if (!hasEnrollmentDoc && !inEnrolledArray) {
+        const hasGrantedSeriesAccess = paidSeries.some((s) =>
+          canAccessPaidTestSeries(entitlements, s._id)
+        );
+        if (!hasEnrollmentDoc && !inEnrolledArray && !hasGrantedSeriesAccess) {
           return res.status(403).json({
             message:
               'This test belongs to a Paid Test Series. Please enroll or contact Spectrum Career Institute, Giridih to unlock access.',

@@ -7,6 +7,7 @@ const NoteEnrollment = require('../models/NoteEnrollment');
 const PracticeEntitlement = require('../models/PracticeEntitlement');
 const PaymentOrder = require('../models/PaymentOrder');
 const practiceRoutes = require('./practice');
+const { resolveUserEntitlements } = require('../utils/entitlements');
 const { protect } = require('../middleware/auth');
 
 const router = express.Router();
@@ -99,11 +100,9 @@ router.post('/login', async (req, res) => {
 router.get('/me', protect, async (req, res) => {
   try {
     const userObj = req.user.toObject ? req.user.toObject() : { ...req.user };
-    const [cfg, isPremium, practiceEnt, seriesEnrolls, noteEnrolls, recentPayments] =
+    const [entitlements, seriesEnrolls, noteEnrolls, recentPayments] =
       await Promise.all([
-        practiceRoutes.getPracticeConfig(),
-        practiceRoutes.isUserPremium(req.user),
-        PracticeEntitlement.findOne({ userId: req.user._id, status: 'active' }).lean(),
+        resolveUserEntitlements(req.user),
         Enrollment.find({ userId: req.user._id })
           .populate('seriesId', 'title exam accessType')
           .lean(),
@@ -118,7 +117,15 @@ router.get('/me', protect, async (req, res) => {
       ]);
 
     const activeEnrollments = [
-      ...(practiceEnt ? [{ type: 'Custom Practice', title: 'Custom Practice Builder' }] : []),
+      ...(entitlements.capabilities.customPractice
+        ? [{ type: 'Custom Practice', title: 'Custom Practice Builder' }]
+        : []),
+      ...(entitlements.capabilities.paidNotes
+        ? [{ type: 'Admin Grant', title: 'All Paid Short Notes' }]
+        : []),
+      ...(entitlements.capabilities.paidTestSeries
+        ? [{ type: 'Admin Grant', title: 'All Paid Test Series' }]
+        : []),
       ...seriesEnrolls
         .filter((e) => e.seriesId)
         .map((e) => ({
@@ -136,9 +143,14 @@ router.get('/me', protect, async (req, res) => {
     return res.json({
       user: {
         ...userObj,
-        isPremium,
-        activePlan: isPremium ? 'Premium' : 'Free',
-        practicePriceInr: Number(cfg.priceInr || 99),
+        isPremium: entitlements.isPremium,
+        activePlan: entitlements.activePlan,
+        practicePriceInr: entitlements.practicePriceInr,
+        capabilities: entitlements.capabilities,
+        entitlementSource: entitlements.source,
+        entitlementSources: entitlements.sources,
+        entitlementExpiresAt: entitlements.expiresAt,
+        adminGrantStatus: entitlements.adminGrantStatus,
         activeEnrollments,
         recentPayments,
       },

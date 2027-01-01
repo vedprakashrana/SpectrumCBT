@@ -18,6 +18,8 @@ import {
   Eye,
   X,
   Search,
+  ShieldCheck,
+  Crown,
 } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
 import { ADMIN_NAV_ITEMS } from '../constants/adminNav';
@@ -68,6 +70,133 @@ export default function AdminDashboard() {
   const [studentsError, setStudentsError] = useState('');
   const [studentExamFilter, setStudentExamFilter] = useState('');
   const [studentSearch, setStudentSearch] = useState('');
+
+  // Student Entitlements Modal
+  const [entitlementModalOpen, setEntitlementModalOpen] = useState(false);
+  const [selectedStudent, setSelectedStudent] = useState(null);
+  const [entitlementCatalog, setEntitlementCatalog] = useState({ paidSeries: [], paidNotes: [] });
+  const [entitlementDetails, setEntitlementDetails] = useState(null);
+  const [entitlementForm, setEntitlementForm] = useState({
+    customPractice: false,
+    paidNotes: false,
+    paidNotePlaylistIds: [],
+    paidTestSeries: false,
+    paidTestSeriesIds: [],
+    expiresAt: '',
+    notes: '',
+  });
+  const [entitlementLoading, setEntitlementLoading] = useState(false);
+  const [entitlementSaving, setEntitlementSaving] = useState(false);
+  const [entitlementFeedback, setEntitlementFeedback] = useState({ type: '', text: '' });
+
+  const openEntitlementModal = async (student) => {
+    setSelectedStudent(student);
+    setEntitlementModalOpen(true);
+    setEntitlementLoading(true);
+    setEntitlementFeedback({ type: '', text: '' });
+    try {
+      const [catalogRes, entRes] = await Promise.all([
+        apiRequest('/admin/entitlements/catalog'),
+        apiRequest(`/admin/entitlements/${student._id}`),
+      ]);
+      setEntitlementCatalog({
+        paidSeries: catalogRes.paidSeries || [],
+        paidNotes: catalogRes.paidNotes || [],
+      });
+      const ent = entRes.entitlements || {};
+      setEntitlementDetails(ent);
+      const grant = ent.adminGrant || {};
+      const expStr = grant.expiresAt
+        ? new Date(grant.expiresAt).toISOString().slice(0, 10)
+        : '';
+      setEntitlementForm({
+        customPractice: Boolean(grant.customPractice),
+        paidNotes: Boolean(grant.paidNotes),
+        paidNotePlaylistIds: grant.paidNotePlaylistIds || [],
+        paidTestSeries: Boolean(grant.paidTestSeries),
+        paidTestSeriesIds: grant.paidTestSeriesIds || [],
+        expiresAt: expStr,
+        notes: grant.notes || '',
+      });
+    } catch (err) {
+      setEntitlementFeedback({
+        type: 'error',
+        text: err.message || 'Failed to load student entitlements',
+      });
+    } finally {
+      setEntitlementLoading(false);
+    }
+  };
+
+  const handleSaveEntitlements = async (e) => {
+    e.preventDefault();
+    if (!selectedStudent || entitlementSaving) return;
+    setEntitlementSaving(true);
+    setEntitlementFeedback({ type: '', text: '' });
+    try {
+      const res = await apiRequest(`/admin/entitlements/${selectedStudent._id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...entitlementForm,
+          expiresAt: entitlementForm.expiresAt || null,
+        }),
+      });
+      setEntitlementDetails(res.entitlements);
+      setStudents((prev) =>
+        prev.map((s) =>
+          s._id === selectedStudent._id ? { ...s, entitlements: res.entitlements } : s
+        )
+      );
+      setEntitlementFeedback({
+        type: 'success',
+        text: res.message || 'Entitlements saved successfully',
+      });
+    } catch (err) {
+      setEntitlementFeedback({
+        type: 'error',
+        text: err.message || 'Failed to save entitlements',
+      });
+    } finally {
+      setEntitlementSaving(false);
+    }
+  };
+
+  const handleRevokeEntitlements = async () => {
+    if (!selectedStudent || entitlementSaving) return;
+    setEntitlementSaving(true);
+    setEntitlementFeedback({ type: '', text: '' });
+    try {
+      const res = await apiRequest(`/admin/entitlements/${selectedStudent._id}/revoke`, {
+        method: 'POST',
+      });
+      setEntitlementDetails(res.entitlements);
+      setEntitlementForm({
+        customPractice: false,
+        paidNotes: false,
+        paidNotePlaylistIds: [],
+        paidTestSeries: false,
+        paidTestSeriesIds: [],
+        expiresAt: '',
+        notes: '',
+      });
+      setStudents((prev) =>
+        prev.map((s) =>
+          s._id === selectedStudent._id ? { ...s, entitlements: res.entitlements } : s
+        )
+      );
+      setEntitlementFeedback({
+        type: 'success',
+        text: res.message || 'Admin access revoked',
+      });
+    } catch (err) {
+      setEntitlementFeedback({
+        type: 'error',
+        text: err.message || 'Failed to revoke entitlements',
+      });
+    } finally {
+      setEntitlementSaving(false);
+    }
+  };
 
   const openStudentsModal = async () => {
     setShowStudentsModal(true);
@@ -257,8 +386,8 @@ export default function AdminDashboard() {
         })}
       </div>
 
-      {/* Subtle Secondary Row: Question Bank & Drafts */}
-      <div className="mb-8 grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {/* Subtle Secondary Row: Question Bank, Drafts & Student Entitlements */}
+      <div className="mb-8 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Link
           to="/admin/questions"
           className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-sm shadow-xs transition hover:border-blue-200 hover:bg-slate-50/70"
@@ -294,6 +423,23 @@ export default function AdminDashboard() {
             {loading ? '—' : stats.draftTests}
           </span>
         </Link>
+
+        <button
+          type="button"
+          onClick={openStudentsModal}
+          className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-left text-sm shadow-xs transition hover:border-blue-200 hover:bg-slate-50/70"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+              <ShieldCheck className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="font-semibold text-slate-800">Student Entitlements</p>
+              <p className="text-xs text-slate-500">Grant Practice, Notes &amp; Series</p>
+            </div>
+          </div>
+          <span className="text-xs font-bold text-blue-600">Manage →</span>
+        </button>
       </div>
 
       {/* Tabbed Test Series Overview */}
@@ -696,13 +842,16 @@ export default function AdminDashboard() {
                           <th className="px-6 py-3">#</th>
                           <th className="px-6 py-3">Student Name</th>
                           <th className="px-6 py-3">Exam</th>
-                          <th className="px-6 py-3">Tests Attempted</th>
-                          <th className="px-6 py-3">Joined</th>
+                          <th className="px-6 py-3">Access</th>
+                          <th className="px-6 py-3">Attempts</th>
+                          <th className="px-6 py-3 text-right">Entitlements</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {filteredStudents.map((s, idx) => {
                           const isNeet = s.targetExam === 'NEET';
+                          const caps = s.entitlements?.capabilities || {};
+                          const isPrem = Boolean(s.entitlements?.isPremium);
                           return (
                             <tr key={s._id} className="hover:bg-slate-50/70">
                               <td className="px-6 py-3.5 text-xs font-medium text-slate-400">
@@ -723,17 +872,41 @@ export default function AdminDashboard() {
                                   {isNeet ? 'NEET' : 'JEE'}
                                 </span>
                               </td>
+                              <td className="px-6 py-3.5">
+                                {isPrem ? (
+                                  <div className="flex flex-wrap gap-1">
+                                    {caps.customPractice && (
+                                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-inset ring-amber-200">
+                                        Practice
+                                      </span>
+                                    )}
+                                    {caps.hasAnyPaidNotes && (
+                                      <span className="rounded-full bg-cyan-50 px-2 py-0.5 text-[10px] font-bold text-cyan-800 ring-1 ring-inset ring-cyan-200">
+                                        Notes
+                                      </span>
+                                    )}
+                                    {caps.hasAnyPaidTestSeries && (
+                                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800 ring-1 ring-inset ring-emerald-200">
+                                        Series
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-xs font-medium text-slate-400">Free</span>
+                                )}
+                              </td>
                               <td className="px-6 py-3.5 font-medium text-slate-700">
                                 {s.attemptCount || 0}
                               </td>
-                              <td className="px-6 py-3.5 text-xs text-slate-500 whitespace-nowrap">
-                                {s.createdAt
-                                  ? new Date(s.createdAt).toLocaleDateString('en-IN', {
-                                      day: '2-digit',
-                                      month: 'short',
-                                      year: 'numeric',
-                                    })
-                                  : '—'}
+                              <td className="px-6 py-3.5 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => openEntitlementModal(s)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
+                                >
+                                  <ShieldCheck className="h-3.5 w-3.5" />
+                                  Manage Access
+                                </button>
                               </td>
                             </tr>
                           );
@@ -743,6 +916,260 @@ export default function AdminDashboard() {
                   );
                 })()}
             </div>
+          </div>
+        </div>
+      )}
+      {/* Student Granular Entitlements Modal */}
+      {entitlementModalOpen && selectedStudent && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onClick={() => setEntitlementModalOpen(false)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600 ring-1 ring-inset ring-blue-100">
+                  <Crown className="h-5 w-5 text-amber-500" />
+                </span>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Manage Entitlements — {selectedStudent.name}
+                  </h3>
+                  <p className="text-xs text-slate-500">{selectedStudent.email}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEntitlementModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEntitlements} className="flex-1 overflow-y-auto p-6 space-y-5">
+              {entitlementFeedback.text && (
+                <div
+                  className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+                    entitlementFeedback.type === 'error'
+                      ? 'border-red-200 bg-red-50 text-red-700'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  }`}
+                >
+                  {entitlementFeedback.text}
+                </div>
+              )}
+
+              {entitlementLoading ? (
+                <p className="py-8 text-center text-sm text-slate-500">
+                  Loading entitlements...
+                </p>
+              ) : (
+                <>
+                  {entitlementDetails?.sources?.includes('razorpay') && (
+                    <div className="rounded-xl border border-cyan-200 bg-cyan-50/70 px-4 py-2.5 text-xs text-cyan-900">
+                      This student also has verified <strong>Razorpay</strong> purchases merged into their effective access.
+                    </div>
+                  )}
+
+                  {/* Capability Toggles */}
+                  <div className="space-y-3">
+                    <label className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 p-3.5 cursor-pointer hover:bg-slate-50">
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">Custom Practice Builder</p>
+                        <p className="text-xs text-slate-500">
+                          Unlocks Chapter-wise, Part-wise &amp; Custom Full Mock generator.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={entitlementForm.customPractice}
+                        onChange={(e) =>
+                          setEntitlementForm((prev) => ({
+                            ...prev,
+                            customPractice: e.target.checked,
+                          }))
+                        }
+                        className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600"
+                      />
+                    </label>
+
+                    <div className="rounded-xl border border-slate-200 p-3.5 space-y-2.5">
+                      <label className="flex items-start justify-between gap-3 cursor-pointer">
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">All Paid Short Notes</p>
+                          <p className="text-xs text-slate-500">
+                            Grants access to every paid Notes playlist (or pick specific ones below).
+                          </p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={entitlementForm.paidNotes}
+                          onChange={(e) =>
+                            setEntitlementForm((prev) => ({
+                              ...prev,
+                              paidNotes: e.target.checked,
+                            }))
+                          }
+                          className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600"
+                        />
+                      </label>
+
+                      {!entitlementForm.paidNotes && entitlementCatalog.paidNotes.length > 0 && (
+                        <div className="border-t border-slate-100 pt-2 space-y-1.5">
+                          <p className="text-[11px] font-semibold text-slate-500">
+                            Or select specific Paid Notes Playlists:
+                          </p>
+                          <div className="max-h-28 overflow-y-auto space-y-1">
+                            {entitlementCatalog.paidNotes.map((pl) => {
+                              const checked = entitlementForm.paidNotePlaylistIds.includes(pl._id);
+                              return (
+                                <label
+                                  key={pl._id}
+                                  className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      setEntitlementForm((prev) => ({
+                                        ...prev,
+                                        paidNotePlaylistIds: e.target.checked
+                                          ? [...prev.paidNotePlaylistIds, pl._id]
+                                          : prev.paidNotePlaylistIds.filter((id) => id !== pl._id),
+                                      }));
+                                    }}
+                                    className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                                  />
+                                  <span className="truncate">{pl.title}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 p-3.5 space-y-2.5">
+                      <label className="flex items-start justify-between gap-3 cursor-pointer">
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">All Paid Test Series</p>
+                          <p className="text-xs text-slate-500">
+                            Grants access to every paid Test Series (or pick specific ones below).
+                          </p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={entitlementForm.paidTestSeries}
+                          onChange={(e) =>
+                            setEntitlementForm((prev) => ({
+                              ...prev,
+                              paidTestSeries: e.target.checked,
+                            }))
+                          }
+                          className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600"
+                        />
+                      </label>
+
+                      {!entitlementForm.paidTestSeries && entitlementCatalog.paidSeries.length > 0 && (
+                        <div className="border-t border-slate-100 pt-2 space-y-1.5">
+                          <p className="text-[11px] font-semibold text-slate-500">
+                            Or select specific Paid Test Series:
+                          </p>
+                          <div className="max-h-28 overflow-y-auto space-y-1">
+                            {entitlementCatalog.paidSeries.map((sr) => {
+                              const checked = entitlementForm.paidTestSeriesIds.includes(sr._id);
+                              return (
+                                <label
+                                  key={sr._id}
+                                  className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      setEntitlementForm((prev) => ({
+                                        ...prev,
+                                        paidTestSeriesIds: e.target.checked
+                                          ? [...prev.paidTestSeriesIds, sr._id]
+                                          : prev.paidTestSeriesIds.filter((id) => id !== sr._id),
+                                      }));
+                                    }}
+                                    className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                                  />
+                                  <span className="truncate">{sr.title}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Expiry Date & Admin Note */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        Expiry Date (Optional)
+                      </label>
+                      <input
+                        type="date"
+                        value={entitlementForm.expiresAt}
+                        onChange={(e) =>
+                          setEntitlementForm((prev) => ({ ...prev, expiresAt: e.target.value }))
+                        }
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        Admin Note (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={entitlementForm.notes}
+                        onChange={(e) =>
+                          setEntitlementForm((prev) => ({ ...prev, notes: e.target.value }))
+                        }
+                        placeholder="e.g. Offline batch scholarship"
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  disabled={entitlementSaving || entitlementLoading}
+                  onClick={handleRevokeEntitlements}
+                  className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                >
+                  Revoke Admin Access
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEntitlementModalOpen(false)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={entitlementSaving || entitlementLoading}
+                    className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {entitlementSaving ? 'Saving...' : 'Grant / Save Access'}
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -13,6 +13,15 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
   const practicePrice = user?.practicePriceInr || 99;
   const isStudent = user?.role === 'student';
   const isPremium = Boolean(user?.isPremium);
+  const capabilities = user?.capabilities || {};
+  const hasCustomPractice = Boolean(capabilities.customPractice);
+  const expiryLabel = user?.entitlementExpiresAt
+    ? new Date(user.entitlementExpiresAt).toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      })
+    : null;
 
   const handleLogout = () => {
     logout();
@@ -59,7 +68,7 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
                 >
                   <Icon className="h-4 w-4 shrink-0" />
                   <span>{item.label}</span>
-                  {item.path === '/student/practice' && isStudent && !isPremium && (
+                  {item.path === '/student/practice' && isStudent && !hasCustomPractice && (
                     <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
                       <Lock className="h-2.5 w-2.5" />
                       PRO
@@ -168,7 +177,7 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
               (isPremium ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200">
                   <Crown className="h-3.5 w-3.5 text-amber-500" />
-                  Premium Active
+                  Premium Active{expiryLabel ? ` • Till ${expiryLabel}` : ''}
                 </span>
               ) : (
                 <Link
@@ -236,6 +245,38 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
 
               {isStudent && (
                 <>
+                  <div>
+                    <p className="mb-1.5 font-semibold text-slate-700">Granted Capabilities</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: 'Custom Practice', active: Boolean(capabilities.customPractice) },
+                        { label: 'Paid Notes', active: Boolean(capabilities.hasAnyPaidNotes) },
+                        { label: 'Paid Test Series', active: Boolean(capabilities.hasAnyPaidTestSeries) },
+                      ].map((cap) => (
+                        <span
+                          key={cap.label}
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            cap.active
+                              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'
+                              : 'bg-slate-100 text-slate-400 ring-1 ring-inset ring-slate-200'
+                          }`}
+                        >
+                          {cap.active ? (
+                            <CheckCircle2 className="h-3 w-3" />
+                          ) : (
+                            <Lock className="h-3 w-3" />
+                          )}
+                          {cap.label}
+                        </span>
+                      ))}
+                    </div>
+                    {expiryLabel && (
+                      <p className="mt-1.5 text-[11px] text-slate-500">
+                        Admin grant valid until <span className="font-semibold text-slate-700">{expiryLabel}</span>
+                      </p>
+                    )}
+                  </div>
+
                   <div>
                     <p className="mb-1.5 font-semibold text-slate-700">
                       Active Enrollments ({(user?.activeEnrollments || []).length})

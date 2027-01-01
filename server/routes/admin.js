@@ -11,8 +11,11 @@ const Enrollment = require('../models/Enrollment');
 const PaymentOrder = require('../models/PaymentOrder');
 const SiteSettings = require('../models/SiteSettings');
 const PracticeBuilderConfig = require('../models/PracticeBuilderConfig');
+const StudentEntitlement = require('../models/StudentEntitlement');
+const NotePlaylist = require('../models/NotePlaylist');
 const TestAttempt = require('../models/TestAttempt');
 const { protect, authorizeRoles } = require('../middleware/auth');
+const { resolveUserEntitlements } = require('../utils/entitlements');
 const { syncDefaultTestSeries, enforceSeriesExclusivity } = require('../utils/testSeriesSync');
 const {
   generateQuestions,
@@ -172,14 +175,29 @@ router.get('/students', async (_req, res) => {
     ]);
 
     const attemptMap = new Map(attemptCounts.map((a) => [String(a._id), a.count]));
-    const enriched = students.map((s) => ({
-      _id: s._id,
-      name: s.name,
-      email: s.email,
-      targetExam: s.targetExam || 'JEE_MAIN',
-      attemptCount: attemptMap.get(String(s._id)) || 0,
-      createdAt: s.createdAt,
-    }));
+    const enriched = await Promise.all(
+      students.map(async (s) => {
+        const ent = await resolveUserEntitlements(s);
+        return {
+          _id: s._id,
+          name: s.name,
+          email: s.email,
+          targetExam: s.targetExam || 'JEE_MAIN',
+          attemptCount: attemptMap.get(String(s._id)) || 0,
+          createdAt: s.createdAt,
+          entitlements: {
+            isPremium: ent.isPremium,
+            activePlan: ent.activePlan,
+            capabilities: ent.capabilities,
+            source: ent.source,
+            sources: ent.sources,
+            expiresAt: ent.expiresAt,
+            adminGrantStatus: ent.adminGrantStatus,
+            adminGrant: ent.adminGrant,
+          },
+        };
+      })
+    );
 
     return res.json({ students: enriched });
   } catch (err) {
@@ -2285,6 +2303,156 @@ router.put('/practice/config', async (req, res) => {
     return res.json({ config: updated });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to update practice config', error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Admin-Controlled Granular Student Entitlements
+// ---------------------------------------------------------------------------
+
+/**
+ * GET /api/admin/entitlements/catalog
+ * Returns paid TestSeries and paid NotePlaylists for optional granular assignment.
+ */
+router.get('/entitlements/catalog', async (_req, res) => {
+  try {
+    const [paidSeries, paidNotes] = await Promise.all([
+      TestSeries.find({ accessType: 'PAID' })
+        .select('_id title exam price')
+        .sort({ createdAt: -1 })
+        .lean(),
+      NotePlaylist.find({ accessType: 'paid' })
+        .select('_id title exam subject price')
+        .sort({ order: 1, createdAt: -1 })
+        .lean(),
+    ]);
+    return res.json({ paidSeries, paidNotes });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load entitlement catalog', error: err.message });
+  }
+});
+
+/**
+ * GET /api/admin/entitlements/:userId
+ * Returns effective entitlements + raw admin grant for a student.
+ */
+router.get('/entitlements/:userId', async (req, res) => {
+  try {
+    const student = await User.findOne({ _id: req.params.userId, role: 'student' })
+      .select('name email targetExam role createdAt')
+      .lean();
+    if (!student) {
+      return res.status(404).json({ message: 'Student not found' });
+    }
+    const entitlements = await resolveUserEntitlements(student);
+    return res.json({ student, entitlements });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load student entitlements', error: err.message });
+  }
+});
+
+/**
+ * PUT /api/admin/entitlements/:userId
+ * Grants or updates granular capabilities for a student.
+ */
+router.put('/entitlements/:userId', async (req, res) => {
+  try {
+    const student = await User.findOne({ _id: req.params.userId, role: 'student' })
+      .select('name email targetExam role createdAt')
+      .lean();
+    if (!student) {
+      return res.status(404).json({ message: 'Student not found' });
+    }
+
+    const {
+      customPractice = false,
+      paidNotes = false,
+      paidNotePlaylistIds = [],
+      paidTestSeries = false,
+      paidTestSeriesIds = [],
+      expiresAt = null,
+      notes = '',
+    } = req.body;
+
+    let parsedExpiresAt = null;
+    if (expiresAt) {
+      const dt = new Date(expiresAt);
+      if (Number.isNaN(dt.getTime())) {
+        return res.status(400).json({ message: 'Invalid expiresAt date' });
+      }
+      parsedExpiresAt = dt;
+    }
+
+    await StudentEntitlement.findOneAndUpdate(
+      { userId: student._id },
+      {
+        $set: {
+          customPractice: Boolean(customPractice),
+          paidNotes: Boolean(paidNotes),
+          paidNotePlaylistIds: Array.isArray(paidNotePlaylistIds) ? paidNotePlaylistIds : [],
+          paidTestSeries: Boolean(paidTestSeries),
+          paidTestSeriesIds: Array.isArray(paidTestSeriesIds) ? paidTestSeriesIds : [],
+          expiresAt: parsedExpiresAt,
+          source: 'admin_grant',
+          status: 'active',
+          notes: String(notes || '').trim(),
+          grantedBy: req.user._id,
+          grantedAt: new Date(),
+          revokedAt: null,
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    const entitlements = await resolveUserEntitlements(student);
+    return res.json({
+      message: `Entitlements saved for ${student.name}`,
+      student,
+      entitlements,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to save student entitlements', error: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/entitlements/:userId/revoke
+ * Revokes Admin-granted entitlements for a student.
+ */
+router.post('/entitlements/:userId/revoke', async (req, res) => {
+  try {
+    const student = await User.findOne({ _id: req.params.userId, role: 'student' })
+      .select('name email targetExam role createdAt')
+      .lean();
+    if (!student) {
+      return res.status(404).json({ message: 'Student not found' });
+    }
+
+    await StudentEntitlement.findOneAndUpdate(
+      { userId: student._id },
+      {
+        $set: {
+          customPractice: false,
+          paidNotes: false,
+          paidNotePlaylistIds: [],
+          paidTestSeries: false,
+          paidTestSeriesIds: [],
+          status: 'revoked',
+          revokedAt: new Date(),
+          grantedBy: req.user._id,
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    const entitlements = await resolveUserEntitlements(student);
+    return res.json({
+      message: `Admin access revoked for ${student.name}`,
+      student,
+      entitlements,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to revoke student entitlements', error: err.message });
   }
 });
 

@@ -9,6 +9,10 @@ const PaymentOrder = require('../models/PaymentOrder');
 const PracticeBuilderConfig = require('../models/PracticeBuilderConfig');
 const PracticeEntitlement = require('../models/PracticeEntitlement');
 const { protect, authorizeRoles } = require('../middleware/auth');
+const {
+  getPracticeConfig: resolvePracticeConfig,
+  resolveUserEntitlements,
+} = require('../utils/entitlements');
 
 const router = express.Router();
 
@@ -18,44 +22,12 @@ function getStartOfDay() {
 }
 
 async function getPracticeConfig() {
-  let cfg = await PracticeBuilderConfig.findOne({ key: 'default' });
-  if (!cfg) {
-    cfg = await PracticeBuilderConfig.create({
-      key: 'default',
-      priceInr: 99,
-      dailyTestLimit: 10,
-      isEnabled: true,
-    });
-  }
-  return cfg;
+  return resolvePracticeConfig();
 }
 
 async function isUserPremium(user) {
-  if (!user) return false;
-  if (user.role === 'admin') return true;
-
-  const [practiceEnt, paidEnroll, paidNoteEnroll, paidSeries, paidOrder] = await Promise.all([
-    PracticeEntitlement.exists({ userId: user._id, status: 'active' }),
-    Enrollment.exists({
-      userId: user._id,
-      paymentStatus: { $in: ['PAID', 'ADMIN_GRANTED'] },
-    }),
-    NoteEnrollment.exists({
-      studentId: user._id,
-      status: 'enrolled',
-      paymentOrderId: { $ne: null },
-    }),
-    TestSeries.exists({
-      accessType: 'PAID',
-      enrolledUsers: user._id,
-    }),
-    PaymentOrder.exists({
-      userId: user._id,
-      status: { $in: ['PAID', 'APPROVED'] },
-    }),
-  ]);
-
-  return Boolean(practiceEnt || paidEnroll || paidNoteEnroll || paidSeries || paidOrder);
+  const ent = await resolveUserEntitlements(user);
+  return Boolean(ent?.capabilities?.customPractice);
 }
 
 function sanitizeQuestionForExam(q) {

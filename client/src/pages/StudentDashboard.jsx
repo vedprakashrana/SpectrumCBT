@@ -189,7 +189,7 @@ export default function StudentDashboard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {user?.role === 'student' && !user?.isPremium && (
+          {user?.role === 'student' && !user?.capabilities?.customPractice && (
             <Link
               to="/student/practice"
               className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/40 bg-amber-400/15 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-400/25"
@@ -201,7 +201,7 @@ export default function StudentDashboard() {
           {user?.isPremium && (
             <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200">
               <Crown className="h-3.5 w-3.5 text-amber-300" />
-              Premium Active
+              {user?.activePlan || 'Premium'} Active
             </span>
           )}
           {latestAttempt && (
