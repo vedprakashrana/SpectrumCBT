@@ -86,6 +86,14 @@ export default function AdminTests() {
   const [proofLightboxUrl, setProofLightboxUrl] = useState('');
   const [processingOrderId, setProcessingOrderId] = useState(null);
 
+  const [practiceConfig, setPracticeConfig] = useState({
+    priceInr: 99,
+    dailyTestLimit: 10,
+    isEnabled: true,
+    updatedAt: null,
+  });
+  const [savingPracticeConfig, setSavingPracticeConfig] = useState(false);
+
   const [manageTestsSeries, setManageTestsSeries] = useState(null); // series object
   const [selectedTestIds, setSelectedTestIds] = useState([]);
   const [testSearch, setTestSearch] = useState('');
@@ -95,12 +103,38 @@ export default function AdminTests() {
   const loadPayments = async (filterStatus = paymentFilter) => {
     try {
       const qs = filterStatus ? `?status=${filterStatus}` : '';
-      const data = await apiRequest(`/admin/payments${qs}`);
+      const [data, practiceCfgData] = await Promise.all([
+        apiRequest(`/admin/payments${qs}`),
+        apiRequest('/admin/practice/config').catch(() => null),
+      ]);
       setPaymentOrders(data.orders || []);
       setPendingPaymentsCount(data.pendingCount || 0);
       if (data.config) setUpiConfig(data.config);
+      if (practiceCfgData?.config) setPracticeConfig(practiceCfgData.config);
     } catch (err) {
       setError(err.message || 'Failed to load payment orders');
+    }
+  };
+
+  const handleSavePracticeConfig = async (e) => {
+    e.preventDefault();
+    setSavingPracticeConfig(true);
+    setError('');
+    try {
+      const data = await apiRequest('/admin/practice/config', {
+        method: 'PUT',
+        body: JSON.stringify({
+          priceInr: Number(practiceConfig.priceInr) || 99,
+          dailyTestLimit: Number(practiceConfig.dailyTestLimit) || 10,
+          isEnabled: Boolean(practiceConfig.isEnabled),
+        }),
+      });
+      if (data.config) setPracticeConfig(data.config);
+      setNotice('Saved Custom Practice Builder pricing & settings.');
+    } catch (err) {
+      setError(err.message || 'Failed to save practice settings');
+    } finally {
+      setSavingPracticeConfig(false);
     }
   };
 
@@ -1102,6 +1136,77 @@ export default function AdminTests() {
                     </button>
                   )}
                 </div>
+              </div>
+            </div>
+          </form>
+
+          {/* Custom Practice Builder Pricing & Settings */}
+          <form
+            onSubmit={handleSavePracticeConfig}
+            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+          >
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Custom Practice Builder Pricing (Premium-Only)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Configure the unlock price (₹), daily test cap, and availability without redeploying.
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={savingPracticeConfig}
+                className="rounded-xl bg-[#0f3460] px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                {savingPracticeConfig ? 'Saving...' : 'Save Practice Settings'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Unlock Price (₹ INR)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={practiceConfig.priceInr}
+                  onChange={(e) =>
+                    setPracticeConfig({ ...practiceConfig, priceInr: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Daily Test Limit (per student)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="50"
+                  required
+                  value={practiceConfig.dailyTestLimit}
+                  onChange={(e) =>
+                    setPracticeConfig({ ...practiceConfig, dailyTestLimit: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              <div className="flex items-end pb-1">
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(practiceConfig.isEnabled)}
+                    onChange={(e) =>
+                      setPracticeConfig({ ...practiceConfig, isEnabled: e.target.checked })
+                    }
+                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                  />
+                  Enable Custom Practice Builder
+                </label>
               </div>
             </div>
           </form>

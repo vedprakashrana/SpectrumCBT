@@ -22,6 +22,11 @@ const paymentOrderSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    purchaseType: {
+      type: String,
+      enum: ['TEST_SERIES', 'NOTES_PLAYLIST', 'PRACTICE_BUILDER'],
+      default: 'TEST_SERIES',
+    },
     amount: {
       type: Number,
       required: true,

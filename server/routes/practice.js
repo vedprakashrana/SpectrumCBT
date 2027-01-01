@@ -6,22 +6,36 @@ const TestSeries = require('../models/TestSeries');
 const Enrollment = require('../models/Enrollment');
 const NoteEnrollment = require('../models/NoteEnrollment');
 const PaymentOrder = require('../models/PaymentOrder');
+const PracticeBuilderConfig = require('../models/PracticeBuilderConfig');
+const PracticeEntitlement = require('../models/PracticeEntitlement');
 const { protect, authorizeRoles } = require('../middleware/auth');
 
 const router = express.Router();
-
-router.use(protect, authorizeRoles('student', 'admin'));
 
 function getStartOfDay() {
   const now = new Date();
   return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
 }
 
+async function getPracticeConfig() {
+  let cfg = await PracticeBuilderConfig.findOne({ key: 'default' });
+  if (!cfg) {
+    cfg = await PracticeBuilderConfig.create({
+      key: 'default',
+      priceInr: 99,
+      dailyTestLimit: 10,
+      isEnabled: true,
+    });
+  }
+  return cfg;
+}
+
 async function isUserPremium(user) {
   if (!user) return false;
   if (user.role === 'admin') return true;
 
-  const [paidEnroll, paidNoteEnroll, paidSeries, paidOrder] = await Promise.all([
+  const [practiceEnt, paidEnroll, paidNoteEnroll, paidSeries, paidOrder] = await Promise.all([
+    PracticeEntitlement.exists({ userId: user._id, status: 'active' }),
     Enrollment.exists({
       userId: user._id,
       paymentStatus: { $in: ['PAID', 'ADMIN_GRANTED'] },
@@ -41,7 +55,7 @@ async function isUserPremium(user) {
     }),
   ]);
 
-  return Boolean(paidEnroll || paidNoteEnroll || paidSeries || paidOrder);
+  return Boolean(practiceEnt || paidEnroll || paidNoteEnroll || paidSeries || paidOrder);
 }
 
 function sanitizeQuestionForExam(q) {
@@ -67,9 +81,11 @@ function sanitizeQuestionForExam(q) {
   };
 }
 
+router.use(protect, authorizeRoles('student', 'admin'));
+
 /**
  * GET /api/practice/meta
- * Returns user's Freemium plan status, daily usage, and available subjects/chapters from Question Bank.
+ * Returns Premium status, admin-configured price, daily usage, and Question Bank chapters.
  */
 router.get('/meta', async (req, res) => {
   try {
@@ -78,32 +94,40 @@ router.get('/meta', async (req, res) => {
       : null;
 
     const todayStart = getStartOfDay();
-    const [isPremium, usedToday, chapterAgg, recentPracticeTests] = await Promise.all([
-      isUserPremium(req.user),
-      Test.countDocuments({
-        isCustomPractice: true,
-        createdBy: req.user._id,
-        createdAt: { $gte: todayStart },
-      }),
-      Question.aggregate([
-        ...(examFilter ? [{ $match: { exam: examFilter } }] : []),
-        {
-          $group: {
-            _id: { subject: '$subject', chapter: '$chapter' },
-            count: { $sum: 1 },
+    const [config, isPremium, usedToday, chapterAgg, recentPracticeTests, latestOrder] =
+      await Promise.all([
+        getPracticeConfig(),
+        isUserPremium(req.user),
+        Test.countDocuments({
+          isCustomPractice: true,
+          createdBy: req.user._id,
+          createdAt: { $gte: todayStart },
+        }),
+        Question.aggregate([
+          ...(examFilter ? [{ $match: { exam: examFilter } }] : []),
+          {
+            $group: {
+              _id: { subject: '$subject', chapter: '$chapter' },
+              count: { $sum: 1 },
+            },
           },
-        },
-        { $sort: { '_id.subject': 1, '_id.chapter': 1 } },
-      ]),
-      Test.find({ isCustomPractice: true, createdBy: req.user._id })
-        .sort({ createdAt: -1 })
-        .limit(5)
-        .select('_id title exam testType durationMinutes totalMarks questions createdAt')
-        .lean(),
-    ]);
+          { $sort: { '_id.subject': 1, '_id.chapter': 1 } },
+        ]),
+        Test.find({ isCustomPractice: true, createdBy: req.user._id })
+          .sort({ createdAt: -1 })
+          .limit(5)
+          .select('_id title exam testType durationMinutes totalMarks questions createdAt')
+          .lean(),
+        PaymentOrder.findOne({
+          userId: req.user._id,
+          purchaseType: 'PRACTICE_BUILDER',
+        })
+          .sort({ createdAt: -1 })
+          .lean(),
+      ]);
 
-    const dailyLimit = isPremium ? 10 : 1;
-    const maxQuestions = isPremium ? 180 : 15;
+    const dailyLimit = isPremium ? Number(config.dailyTestLimit || 10) : 0;
+    const maxQuestions = 180;
 
     const subjectMap = new Map();
     for (const row of chapterAgg) {
@@ -117,12 +141,23 @@ router.get('/meta', async (req, res) => {
       entry.chapters.push({ chapter: chap, count: row.count });
     }
 
+    const checkoutState = isPremium
+      ? 'unlocked'
+      : latestOrder?.status === 'FAILED'
+        ? 'failed'
+        : latestOrder?.status === 'CANCELLED'
+          ? 'cancelled'
+          : 'none';
+
     return res.json({
       isPremium,
+      isEnabled: Boolean(config.isEnabled),
+      priceInr: Number(config.priceInr || 99),
       dailyLimit,
       usedToday,
-      remainingToday: Math.max(0, dailyLimit - usedToday),
+      remainingToday: isPremium ? Math.max(0, dailyLimit - usedToday) : 0,
       maxQuestions,
+      checkoutState,
       subjects: Array.from(subjectMap.values()),
       recentPracticeTests: recentPracticeTests.map((t) => ({
         _id: t._id,
@@ -142,11 +177,27 @@ router.get('/meta', async (req, res) => {
 
 /**
  * POST /api/practice/generate
- * Server-side validated Freemium custom practice test generator.
- * Stores only Question ObjectId references (no duplication) and launches straight into CBT player.
+ * Strictly Premium-only custom practice generator (403 unless active Premium entitlement).
  */
 router.post('/generate', async (req, res) => {
   try {
+    const config = await getPracticeConfig();
+    if (!config.isEnabled && req.user.role !== 'admin') {
+      return res.status(503).json({
+        message: 'Custom Practice Test Builder is currently disabled by Admin.',
+      });
+    }
+
+    const isPremium = await isUserPremium(req.user);
+    if (!isPremium) {
+      return res.status(403).json({
+        upgradeRequired: true,
+        code: 'PREMIUM_REQUIRED',
+        priceInr: Number(config.priceInr || 99),
+        message: `Custom Practice Test Builder is strictly Premium-only. Unlock access for ₹${config.priceInr || 99}.`,
+      });
+    }
+
     const {
       exam = 'JEE_MAIN',
       mode = 'chapter', // 'chapter' | 'part' | 'full_mock'
@@ -167,10 +218,7 @@ router.post('/generate', async (req, res) => {
       return res.status(400).json({ message: 'Invalid practice mode' });
     }
 
-    const isPremium = await isUserPremium(req.user);
-    const dailyLimit = isPremium ? 10 : 1;
-    const maxQuestions = isPremium ? 180 : 15;
-
+    const dailyLimit = Number(config.dailyTestLimit || 10);
     const todayStart = getStartOfDay();
     const usedToday = await Test.countDocuments({
       isCustomPractice: true,
@@ -180,37 +228,18 @@ router.post('/generate', async (req, res) => {
 
     if (usedToday >= dailyLimit) {
       return res.status(403).json({
-        upgradeRequired: true,
         code: 'DAILY_LIMIT_REACHED',
-        message: isPremium
-          ? `You have reached today's safety cap of ${dailyLimit} custom practice tests.`
-          : 'Free plan allows 1 custom Chapter-wise test per day. Upgrade to a paid Test Series or Notes playlist to unlock 10 tests/day.',
-      });
-    }
-
-    if (!isPremium && mode !== 'chapter') {
-      return res.status(403).json({
-        upgradeRequired: true,
-        code: 'MODE_LOCKED',
-        message:
-          'Part-wise and Custom Full Mock modes are available for Premium users. Unlock any paid Test Series or Notes playlist.',
+        message: `You have reached today's safety cap of ${dailyLimit} custom practice tests.`,
       });
     }
 
     const requestedCount = Math.max(1, Math.min(180, Number(questionCount) || 15));
-    if (!isPremium && requestedCount > maxQuestions) {
-      return res.status(403).json({
-        upgradeRequired: true,
-        code: 'QUESTION_LIMIT',
-        message: 'Free plan is limited to max 15 questions per custom test. Upgrade for up to 180 questions.',
-      });
-    }
 
     const baseMatch = { exam };
     if (['easy', 'medium', 'hard'].includes(difficulty)) {
       baseMatch.difficulty = difficulty;
     }
-    if (isPremium && pyqOnly) {
+    if (pyqOnly) {
       baseMatch.isPYQ = true;
       if (year && String(year).trim()) {
         baseMatch.source = { $regex: String(year).trim(), $options: 'i' };
@@ -283,7 +312,7 @@ router.post('/generate', async (req, res) => {
         ? 180
         : Math.max(10, Math.round(sampledQuestions.length * (exam === 'NEET' ? 1 : 2.4)));
     const resolvedDuration =
-      isPremium && timerEnabled === false
+      timerEnabled === false
         ? 360
         : Math.max(5, Math.min(360, Number(durationMinutes) || defaultDuration));
 
@@ -352,4 +381,6 @@ router.post('/generate', async (req, res) => {
   }
 });
 
+router.getPracticeConfig = getPracticeConfig;
+router.isUserPremium = isUserPremium;
 module.exports = router;

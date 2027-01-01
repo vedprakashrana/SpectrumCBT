@@ -10,6 +10,7 @@ const TestSeries = require('../models/TestSeries');
 const Enrollment = require('../models/Enrollment');
 const PaymentOrder = require('../models/PaymentOrder');
 const SiteSettings = require('../models/SiteSettings');
+const PracticeBuilderConfig = require('../models/PracticeBuilderConfig');
 const TestAttempt = require('../models/TestAttempt');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const { syncDefaultTestSeries, enforceSeriesExclusivity } = require('../utils/testSeriesSync');
@@ -2228,6 +2229,62 @@ router.post('/payments/:orderId/reject', async (req, res) => {
     return res.json({ order: populated });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to reject payment', error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Custom Practice Builder Config (₹99 default, editable by Admin)
+// ---------------------------------------------------------------------------
+
+router.get('/practice/config', async (_req, res) => {
+  try {
+    let cfg = await PracticeBuilderConfig.findOne({ key: 'default' }).populate('updatedBy', 'name email');
+    if (!cfg) {
+      cfg = await PracticeBuilderConfig.create({
+        key: 'default',
+        priceInr: 99,
+        dailyTestLimit: 10,
+        isEnabled: true,
+      });
+    }
+    return res.json({ config: cfg });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to load practice config', error: err.message });
+  }
+});
+
+router.put('/practice/config', async (req, res) => {
+  try {
+    const { priceInr, dailyTestLimit, isEnabled } = req.body;
+    const updates = { updatedBy: req.user._id };
+
+    if (priceInr !== undefined) {
+      const parsedPrice = Number(priceInr);
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 1) {
+        return res.status(400).json({ message: 'priceInr must be at least ₹1' });
+      }
+      updates.priceInr = Math.round(parsedPrice);
+    }
+    if (dailyTestLimit !== undefined) {
+      const parsedLimit = Number(dailyTestLimit);
+      if (!Number.isFinite(parsedLimit) || parsedLimit < 1 || parsedLimit > 50) {
+        return res.status(400).json({ message: 'dailyTestLimit must be between 1 and 50' });
+      }
+      updates.dailyTestLimit = Math.round(parsedLimit);
+    }
+    if (isEnabled !== undefined) {
+      updates.isEnabled = Boolean(isEnabled);
+    }
+
+    const updated = await PracticeBuilderConfig.findOneAndUpdate(
+      { key: 'default' },
+      { $set: updates },
+      { upsert: true, new: true }
+    ).populate('updatedBy', 'name email');
+
+    return res.json({ config: updated });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to update practice config', error: err.message });
   }
 });
 

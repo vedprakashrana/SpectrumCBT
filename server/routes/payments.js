@@ -6,8 +6,10 @@ const TestSeries = require('../models/TestSeries');
 const Enrollment = require('../models/Enrollment');
 const NotePlaylist = require('../models/NotePlaylist');
 const NoteEnrollment = require('../models/NoteEnrollment');
+const PracticeEntitlement = require('../models/PracticeEntitlement');
 const PaymentOrder = require('../models/PaymentOrder');
 const SiteSettings = require('../models/SiteSettings');
+const practiceRoutes = require('./practice');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const { CLOUDINARY_FOLDERS, uploadBufferToCloudinary } = require('../utils/cloudinary');
 const {
@@ -69,6 +71,20 @@ async function unlockSeriesForOrder(order, paymentId) {
           paymentOrderId: order._id,
           status: 'enrolled',
           enrolledAt: new Date(),
+        },
+      },
+      { upsert: true, new: true }
+    );
+  }
+
+  if (order.purchaseType === 'PRACTICE_BUILDER' && order.userId) {
+    await PracticeEntitlement.findOneAndUpdate(
+      { userId: order.userId },
+      {
+        $set: {
+          paymentOrderId: order._id,
+          status: 'active',
+          unlockedAt: new Date(),
         },
       },
       { upsert: true, new: true }
@@ -267,13 +283,42 @@ router.post('/razorpay/create-order', async (req, res) => {
       });
     }
 
-    const { seriesId, notePlaylistId } = req.body;
+    const { seriesId, notePlaylistId, purchaseType } = req.body;
     let priceInr = 0;
     let targetType = 'series';
     let targetId = seriesId;
+    let resolvedPurchaseType = 'TEST_SERIES';
 
-    if (notePlaylistId) {
+    if (purchaseType === 'PRACTICE_BUILDER') {
+      targetType = 'practice';
+      resolvedPurchaseType = 'PRACTICE_BUILDER';
+      targetId = req.user._id;
+      const cfg = await practiceRoutes.getPracticeConfig();
+      if (!cfg.isEnabled) {
+        return res.status(503).json({ message: 'Custom Practice Builder is currently paused by Admin.' });
+      }
+      const alreadyPremium = await practiceRoutes.isUserPremium(req.user);
+      if (alreadyPremium) {
+        return res.status(400).json({ message: 'Custom Practice Builder is already unlocked for your account.' });
+      }
+      priceInr = Number(cfg.priceInr || 99);
+      await PaymentOrder.updateMany(
+        {
+          userId: req.user._id,
+          purchaseType: 'PRACTICE_BUILDER',
+          method: 'RAZORPAY',
+          status: 'PENDING',
+        },
+        {
+          $set: {
+            status: 'CANCELLED',
+            rejectionReason: 'Superseded by new checkout attempt',
+          },
+        }
+      );
+    } else if (notePlaylistId) {
       targetType = 'notes';
+      resolvedPurchaseType = 'NOTES_PLAYLIST';
       targetId = notePlaylistId;
       const notePl = await NotePlaylist.findOne({ _id: notePlaylistId, isPublished: true });
       if (!notePl) {
@@ -352,6 +397,7 @@ router.post('/razorpay/create-order', async (req, res) => {
       userId: req.user._id,
       seriesId: targetType === 'series' ? targetId : null,
       notePlaylistId: targetType === 'notes' ? targetId : null,
+      purchaseType: resolvedPurchaseType,
       amount: priceInr,
       amountPaise,
       currency: 'INR',
@@ -423,7 +469,10 @@ router.post('/razorpay/verify', async (req, res) => {
 
     let expectedPriceInr = 0;
     const targetNotePlaylistId = order.notePlaylistId || notePlaylistId;
-    if (targetNotePlaylistId) {
+    if (order.purchaseType === 'PRACTICE_BUILDER') {
+      const cfg = await practiceRoutes.getPracticeConfig();
+      expectedPriceInr = Number(cfg.priceInr || 99);
+    } else if (targetNotePlaylistId) {
       const notePl = await NotePlaylist.findById(targetNotePlaylistId);
       if (!notePl) {
         return res.status(404).json({ message: 'Notes playlist not found' });

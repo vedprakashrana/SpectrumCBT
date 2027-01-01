@@ -3,14 +3,13 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   Sliders,
   Lock,
-  Sparkles,
   Play,
   Layers,
   Clock,
   Crown,
   X,
-  ArrowRight,
   CheckCircle2,
+  Sparkles,
 } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
 import { STUDENT_NAV_ITEMS } from '../constants/studentNav';
@@ -31,10 +30,13 @@ export default function StudentPractice() {
   const [mode, setMode] = useState('chapter'); // 'chapter' | 'part' | 'full_mock'
   const [meta, setMeta] = useState({
     isPremium: false,
-    dailyLimit: 1,
+    isEnabled: true,
+    priceInr: 99,
+    dailyLimit: 0,
     usedToday: 0,
-    remainingToday: 1,
-    maxQuestions: 15,
+    remainingToday: 0,
+    maxQuestions: 180,
+    checkoutState: 'none',
     subjects: [],
     recentPracticeTests: [],
   });
@@ -49,8 +51,9 @@ export default function StudentPractice() {
 
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [paying, setPaying] = useState(false);
   const [error, setError] = useState('');
-  const [upgradeModal, setUpgradeModal] = useState(''); // reason message
+  const [toast, setToast] = useState(null);
 
   const loadMeta = async (targetExam) => {
     setLoading(true);
@@ -61,11 +64,9 @@ export default function StudentPractice() {
       if (data.subjects?.length > 0) {
         const firstSub = data.subjects[0];
         setSelectedSubjects([firstSub.subject]);
-        if (firstSub.chapters?.length > 0) {
-          setSelectedChapters([firstSub.chapters[0].chapter]);
-        } else {
-          setSelectedChapters([]);
-        }
+        setSelectedChapters(
+          firstSub.chapters?.length > 0 ? [firstSub.chapters[0].chapter] : []
+        );
       } else {
         setSelectedSubjects([]);
         setSelectedChapters([]);
@@ -93,13 +94,106 @@ export default function StudentPractice() {
     return list;
   }, [meta.subjects, selectedSubjects]);
 
-  const handleModeSelect = (nextMode) => {
-    if (!meta.isPremium && nextMode !== 'chapter') {
-      setUpgradeModal(
-        'Part-wise (multi-chapter) and Custom Full Mock tests are unlocked with any Spectrum CBT Paid Test Series or Notes Playlist.'
-      );
-      return;
+  const handleUnlockRazorpay = async () => {
+    if (paying) return;
+    setPaying(true);
+    setToast(null);
+    setError('');
+    try {
+      const orderData = await apiRequest('/payments/razorpay/create-order', {
+        method: 'POST',
+        body: JSON.stringify({ purchaseType: 'PRACTICE_BUILDER' }),
+      });
+
+      if (!window.Razorpay) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+          script.onload = resolve;
+          script.onerror = () => reject(new Error('Failed to load Razorpay SDK'));
+          document.body.appendChild(script);
+        });
+      }
+
+      const rzp = new window.Razorpay({
+        key: orderData.keyId,
+        amount: orderData.amount,
+        currency: orderData.currency,
+        name: 'Spectrum Career Institute',
+        description: 'Custom Practice Test Builder (Premium)',
+        order_id: orderData.orderId,
+        prefill: {
+          name: user?.name || '',
+          email: user?.email || '',
+        },
+        theme: { color: '#2563eb' },
+        modal: {
+          ondismiss: () => {
+            setPaying(false);
+            apiRequest('/payments/razorpay/cancel', {
+              method: 'POST',
+              body: JSON.stringify({
+                orderId: orderData.orderId,
+                status: 'CANCELLED',
+                reason: 'Checkout closed by student',
+              }),
+            }).catch(() => {});
+            setToast({ type: 'error', message: 'Payment cancelled. You can retry anytime.' });
+            setMeta((prev) => ({ ...prev, checkoutState: 'cancelled' }));
+          },
+        },
+        handler: async (response) => {
+          try {
+            await apiRequest('/payments/razorpay/verify', {
+              method: 'POST',
+              body: JSON.stringify({
+                ...response,
+                purchaseType: 'PRACTICE_BUILDER',
+              }),
+            });
+            await loadMeta(exam);
+            setToast({
+              type: 'success',
+              message: 'Custom Practice Test Builder is now unlocked!',
+            });
+          } catch (err) {
+            const refreshed = await apiRequest(`/practice/meta?exam=${exam}`).catch(() => null);
+            if (refreshed?.isPremium) {
+              setMeta(refreshed);
+              setToast({
+                type: 'success',
+                message: 'Payment confirmed! Custom Practice Test Builder unlocked.',
+              });
+              return;
+            }
+            setToast({ type: 'error', message: err.message || 'Payment verification failed' });
+          } finally {
+            setPaying(false);
+          }
+        },
+      });
+      rzp.on('payment.failed', (resp) => {
+        setPaying(false);
+        const msg = resp?.error?.description || 'Payment failed. Please try again.';
+        apiRequest('/payments/razorpay/cancel', {
+          method: 'POST',
+          body: JSON.stringify({
+            orderId: orderData.orderId,
+            status: 'FAILED',
+            reason: msg,
+          }),
+        }).catch(() => {});
+        setToast({ type: 'error', message: msg });
+        setMeta((prev) => ({ ...prev, checkoutState: 'failed' }));
+      });
+      rzp.open();
+    } catch (err) {
+      setPaying(false);
+      setToast({ type: 'error', message: err.message || 'Unable to start Razorpay checkout' });
     }
+  };
+
+  const handleModeSelect = (nextMode) => {
     setMode(nextMode);
     if (nextMode === 'full_mock') {
       const preset = EXAMS.find((e) => e.id === exam)?.presetQs || 75;
@@ -107,18 +201,7 @@ export default function StudentPractice() {
     } else if (nextMode === 'chapter') {
       if (selectedSubjects.length > 1) setSelectedSubjects(selectedSubjects.slice(0, 1));
       if (selectedChapters.length > 1) setSelectedChapters(selectedChapters.slice(0, 1));
-      if (!meta.isPremium && questionCount > 15) setQuestionCount(15);
     }
-  };
-
-  const handleSelectCount = (count) => {
-    if (!meta.isPremium && count > 15) {
-      setUpgradeModal(
-        'Free users can generate up to 15 questions per Chapter-wise test. Unlock Premium for up to 180 questions per test.'
-      );
-      return;
-    }
-    setQuestionCount(count);
   };
 
   const toggleSubject = (subj) => {
@@ -145,15 +228,6 @@ export default function StudentPractice() {
 
   const handleGenerate = async () => {
     if (generating) return;
-    if (meta.remainingToday <= 0) {
-      setUpgradeModal(
-        meta.isPremium
-          ? `You have reached today's safety limit of ${meta.dailyLimit} custom tests. Come back tomorrow!`
-          : 'You have used your 1 free Chapter-wise test for today. Unlock any paid Test Series or Notes Playlist for 10 custom tests/day.'
-      );
-      return;
-    }
-
     setGenerating(true);
     setError('');
     try {
@@ -166,20 +240,15 @@ export default function StudentPractice() {
           chapters: selectedChapters,
           difficulty,
           questionCount,
-          pyqOnly: meta.isPremium ? pyqOnly : false,
-          year: meta.isPremium && pyqOnly ? year : '',
-          timerEnabled: meta.isPremium ? timerEnabled : true,
+          pyqOnly,
+          year: pyqOnly ? year : '',
+          timerEnabled,
         }),
       });
 
       navigate(`/exam/${data.testId}`, { state: { startData: data.startData } });
     } catch (err) {
-      const msg = err.message || 'Failed to generate custom practice test';
-      if (msg.toLowerCase().includes('upgrade') || msg.toLowerCase().includes('free plan')) {
-        setUpgradeModal(msg);
-      } else {
-        setError(msg);
-      }
+      setError(err.message || 'Failed to generate custom practice test');
     } finally {
       setGenerating(false);
     }
@@ -191,437 +260,404 @@ export default function StudentPractice() {
       subtitle="Build targeted Chapter-wise, Part-wise & Full Mock practice sessions from the Question Bank"
       navItems={STUDENT_NAV_ITEMS}
     >
-      {/* Freemium Status Banner */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-slate-900 via-blue-950 to-cyan-950 p-4 text-white shadow-sm sm:p-5">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                meta.isPremium
-                  ? 'bg-amber-400/20 text-amber-200 ring-1 ring-inset ring-amber-300/40'
-                  : 'bg-cyan-500/20 text-cyan-200 ring-1 ring-inset ring-cyan-400/30'
-              }`}
-            >
-              {meta.isPremium ? (
-                <>
-                  <Crown className="h-3 w-3" />
-                  Premium Unlocked
-                </>
-              ) : (
-                'Free Plan'
-              )}
-            </span>
-            <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200">
-              Used Today: {meta.usedToday} / {meta.dailyLimit}
-            </span>
-          </div>
-          <p className="mt-1.5 text-xs text-slate-300 sm:text-sm">
-            {meta.isPremium
-              ? 'All modes unlocked: Chapter-wise, Part-wise & Custom Full Mocks (up to 180 Qs, 10 tests/day).'
-              : 'Free Plan includes 1 Chapter-wise test/day (max 15 Qs). Upgrade any paid plan to unlock all modes.'}
-          </p>
-        </div>
-
-        {!meta.isPremium && (
-          <Link
-            to="/student/tests"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-500 to-cyan-500 px-4 py-2 text-xs font-bold text-white hover:from-blue-600 hover:to-cyan-600"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Upgrade to Premium
-          </Link>
-        )}
-      </div>
-
       {error && (
         <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Left/Main Builder Form */}
-        <div className="space-y-5 lg:col-span-2">
-          {/* Step 1: Exam & Mode */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="mb-3 text-sm font-bold text-slate-900">1. Select Exam &amp; Practice Mode</h2>
+      {toast && (
+        <div
+          className={`mb-4 flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-medium ${
+            toast.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-red-200 bg-red-50 text-red-700'
+          }`}
+        >
+          <span>{toast.message}</span>
+          <button type="button" onClick={() => setToast(null)} className="rounded p-1 hover:bg-black/5">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
-            <div className="mb-4 flex flex-wrap gap-2">
-              {EXAMS.map((ex) => (
-                <button
-                  key={ex.id}
-                  type="button"
-                  onClick={() => setExam(ex.id)}
-                  className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                    exam === ex.id
-                      ? 'bg-[#0f3460] text-white'
-                      : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                  }`}
+      {!loading && !meta.isPremium ? (
+        /* Strict Premium Paywall Preview */
+        <div className="mx-auto max-w-3xl space-y-6">
+          <div className="rounded-2xl bg-gradient-to-r from-slate-900 via-blue-950 to-cyan-950 p-6 text-white shadow-md sm:p-8">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 px-3 py-1 text-xs font-bold text-amber-200 ring-1 ring-inset ring-amber-300/40">
+              <Crown className="h-3.5 w-3.5" />
+              Premium Feature
+            </span>
+            <h2 className="mt-3 text-2xl font-extrabold">
+              Unlock Custom Practice Test Builder — ₹{meta.priceInr}
+            </h2>
+            <p className="mt-2 text-sm text-slate-300">
+              Practice any chapter, combine multiple subjects, or simulate full NTA-pattern JEE Main,
+              JEE Advanced &amp; NEET mocks directly from our Question Bank with KaTeX &amp; diagrams.
+            </p>
+
+            <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {[
+                { title: 'Chapter-wise', desc: 'Drill weak NCERT chapters with custom question counts' },
+                { title: 'Part-wise', desc: 'Combine multiple chapters & subjects in one test' },
+                { title: 'Custom Full Mock', desc: '75 / 54 / 180 Qs presets + PYQ & untimed modes' },
+              ].map((item) => (
+                <div
+                  key={item.title}
+                  className="rounded-xl border border-white/15 bg-white/10 p-3.5 text-xs"
                 >
-                  {ex.label}
-                </button>
+                  <p className="flex items-center gap-1.5 font-bold text-cyan-200">
+                    <Lock className="h-3.5 w-3.5" />
+                    {item.title}
+                  </p>
+                  <p className="mt-1 text-slate-300">{item.desc}</p>
+                </div>
               ))}
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {[
-                {
-                  id: 'chapter',
-                  title: 'Chapter-wise',
-                  desc: 'Single subject & chapter',
-                  locked: false,
-                },
-                {
-                  id: 'part',
-                  title: 'Part-wise',
-                  desc: 'Multi-chapter / multi-subject',
-                  locked: !meta.isPremium,
-                },
-                {
-                  id: 'full_mock',
-                  title: 'Custom Full Mock',
-                  desc: 'NTA full syllabus preset',
-                  locked: !meta.isPremium,
-                },
-              ].map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => handleModeSelect(m.id)}
-                  className={`relative rounded-xl border p-3.5 text-left transition ${
-                    mode === m.id
-                      ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900">{m.title}</span>
-                    {m.locked ? (
-                      <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                        <Lock className="h-2.5 w-2.5" />
-                        PRO
-                      </span>
-                    ) : mode === m.id ? (
-                      <CheckCircle2 className="h-4 w-4 text-blue-600" />
-                    ) : null}
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500">{m.desc}</p>
-                </button>
-              ))}
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={paying || !meta.isEnabled}
+                onClick={handleUnlockRazorpay}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-500 to-cyan-500 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:from-blue-600 hover:to-cyan-600 disabled:opacity-60"
+              >
+                <Sparkles className="h-4 w-4" />
+                {!meta.isEnabled
+                  ? 'Currently Unavailable'
+                  : paying
+                    ? 'Opening Razorpay...'
+                    : meta.checkoutState === 'failed' || meta.checkoutState === 'cancelled'
+                      ? `Retry Payment — ₹${meta.priceInr}`
+                      : `Unlock Custom Practice — ₹${meta.priceInr}`}
+              </button>
+              <Link
+                to="/student/tests"
+                className="rounded-xl border border-white/25 bg-white/10 px-4 py-3 text-xs font-semibold text-white hover:bg-white/15"
+              >
+                Or Unlock Any Paid Test Series
+              </Link>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Full Premium Custom Practice Builder */
+        <>
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-slate-900 via-blue-950 to-cyan-950 p-4 text-white shadow-sm sm:p-5">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-200 ring-1 ring-inset ring-amber-300/40">
+                  <Crown className="h-3 w-3" />
+                  Premium Unlocked
+                </span>
+                <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-slate-200">
+                  Used Today: {meta.usedToday} / {meta.dailyLimit}
+                </span>
+              </div>
+              <p className="mt-1.5 text-xs text-slate-300 sm:text-sm">
+                Chapter-wise, Part-wise &amp; Custom Full Mocks (up to 180 Qs, {meta.dailyLimit} tests/day).
+              </p>
             </div>
           </div>
 
-          {/* Step 2: Subject & Chapter Selection */}
-          {mode !== 'full_mock' && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <h2 className="mb-3 text-sm font-bold text-slate-900">
-                2. Choose Subject{mode === 'part' ? 's' : ''} &amp; Chapter{mode === 'part' ? 's' : ''}
-              </h2>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <div className="space-y-5 lg:col-span-2">
+              {/* Step 1: Exam & Mode */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <h2 className="mb-3 text-sm font-bold text-slate-900">
+                  1. Select Exam &amp; Practice Mode
+                </h2>
 
-              {loading ? (
-                <p className="text-xs text-slate-500">Loading Question Bank chapters...</p>
-              ) : meta.subjects.length === 0 ? (
-                <p className="text-xs text-slate-500">
-                  No questions found in Question Bank for {exam}.
-                </p>
-              ) : (
-                <div className="space-y-4">
-                  <div>
-                    <p className="mb-1.5 text-xs font-semibold text-slate-600">Subjects</p>
-                    <div className="flex flex-wrap gap-2">
-                      {meta.subjects.map((s) => {
-                        const active = selectedSubjects.includes(s.subject);
-                        return (
-                          <button
-                            key={s.subject}
-                            type="button"
-                            onClick={() => toggleSubject(s.subject)}
-                            className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                              active
-                                ? 'border-blue-600 bg-blue-600 text-white'
-                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                            }`}
-                          >
-                            {s.subject} ({s.totalCount})
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div>
-                    <p className="mb-1.5 text-xs font-semibold text-slate-600">
-                      Chapters ({availableChapters.length})
-                    </p>
-                    <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-slate-100 bg-slate-50/70 p-3">
-                      {availableChapters.map((ch) => {
-                        const active = selectedChapters.includes(ch.chapter);
-                        return (
-                          <button
-                            key={`${ch.subject}-${ch.chapter}`}
-                            type="button"
-                            onClick={() => toggleChapter(ch.chapter)}
-                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
-                              active
-                                ? 'border-cyan-600 bg-cyan-600 text-white'
-                                : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300'
-                            }`}
-                          >
-                            {ch.chapter} ({ch.count})
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Step 3: Questions, Difficulty & Premium Options */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="mb-3 text-sm font-bold text-slate-900">
-              {mode === 'full_mock' ? '2.' : '3.'} Question Count &amp; Options
-            </h2>
-
-            <div className="space-y-4">
-              {mode !== 'full_mock' && (
-                <div>
-                  <p className="mb-1.5 text-xs font-semibold text-slate-600">
-                    Number of Questions (Max {meta.maxQuestions})
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {[5, 10, 15, 30, 45, 75].map((cnt) => {
-                      const locked = !meta.isPremium && cnt > 15;
-                      return (
-                        <button
-                          key={cnt}
-                          type="button"
-                          onClick={() => handleSelectCount(cnt)}
-                          className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                            questionCount === cnt
-                              ? 'border-blue-600 bg-blue-600 text-white'
-                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          {cnt} Qs
-                          {locked && <Lock className="h-3 w-3 text-amber-600" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <p className="mb-1.5 text-xs font-semibold text-slate-600">Difficulty</p>
-                <div className="flex flex-wrap gap-2">
-                  {[
-                    { id: 'all', label: 'Mixed' },
-                    { id: 'easy', label: 'Easy' },
-                    { id: 'medium', label: 'Medium' },
-                    { id: 'hard', label: 'Hard' },
-                  ].map((d) => (
+                <div className="mb-4 flex flex-wrap gap-2">
+                  {EXAMS.map((ex) => (
                     <button
-                      key={d.id}
+                      key={ex.id}
                       type="button"
-                      onClick={() => setDifficulty(d.id)}
-                      className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold ${
-                        difficulty === d.id
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-white text-slate-700'
+                      onClick={() => setExam(ex.id)}
+                      className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                        exam === ex.id
+                          ? 'bg-[#0f3460] text-white'
+                          : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                       }`}
                     >
-                      {d.label}
+                      {ex.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {[
+                    { id: 'chapter', title: 'Chapter-wise', desc: 'Single subject & chapter' },
+                    { id: 'part', title: 'Part-wise', desc: 'Multi-chapter / multi-subject' },
+                    { id: 'full_mock', title: 'Custom Full Mock', desc: 'NTA full syllabus preset' },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleModeSelect(m.id)}
+                      className={`rounded-xl border p-3.5 text-left transition ${
+                        mode === m.id
+                          ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900">{m.title}</span>
+                        {mode === m.id && <CheckCircle2 className="h-4 w-4 text-blue-600" />}
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-500">{m.desc}</p>
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* Premium-only PYQ & Timer Controls */}
-              <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold text-slate-800">PYQ Filter Only</p>
-                    <p className="text-[11px] text-slate-500">Previous Year Questions</p>
-                  </div>
-                  {meta.isPremium ? (
-                    <input
-                      type="checkbox"
-                      checked={pyqOnly}
-                      onChange={(e) => setPyqOnly(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
-                    />
+              {/* Step 2: Subject & Chapter Selection */}
+              {mode !== 'full_mock' && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                  <h2 className="mb-3 text-sm font-bold text-slate-900">
+                    2. Choose Subject{mode === 'part' ? 's' : ''} &amp; Chapter
+                    {mode === 'part' ? 's' : ''}
+                  </h2>
+
+                  {loading ? (
+                    <p className="text-xs text-slate-500">Loading Question Bank chapters...</p>
+                  ) : meta.subjects.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      No questions found in Question Bank for {exam}.
+                    </p>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setUpgradeModal('PYQ-only filtering is a Premium feature.')
-                      }
-                      className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800"
-                    >
-                      <Lock className="h-2.5 w-2.5" />
-                      PRO
-                    </button>
+                    <div className="space-y-4">
+                      <div>
+                        <p className="mb-1.5 text-xs font-semibold text-slate-600">Subjects</p>
+                        <div className="flex flex-wrap gap-2">
+                          {meta.subjects.map((s) => {
+                            const active = selectedSubjects.includes(s.subject);
+                            return (
+                              <button
+                                key={s.subject}
+                                type="button"
+                                onClick={() => toggleSubject(s.subject)}
+                                className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                                  active
+                                    ? 'border-blue-600 bg-blue-600 text-white'
+                                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                {s.subject} ({s.totalCount})
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <p className="mb-1.5 text-xs font-semibold text-slate-600">
+                          Chapters ({availableChapters.length})
+                        </p>
+                        <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                          {availableChapters.map((ch) => {
+                            const active = selectedChapters.includes(ch.chapter);
+                            return (
+                              <button
+                                key={`${ch.subject}-${ch.chapter}`}
+                                type="button"
+                                onClick={() => toggleChapter(ch.chapter)}
+                                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                                  active
+                                    ? 'border-cyan-600 bg-cyan-600 text-white'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300'
+                                }`}
+                              >
+                                {ch.chapter} ({ch.count})
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
                   )}
                 </div>
+              )}
 
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold text-slate-800">Strict CBT Timer</p>
-                    <p className="text-[11px] text-slate-500">Toggle off for untimed practice</p>
-                  </div>
-                  {meta.isPremium ? (
-                    <input
-                      type="checkbox"
-                      checked={timerEnabled}
-                      onChange={(e) => setTimerEnabled(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
-                    />
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                      <Clock className="h-2.5 w-2.5" />
-                      Timed
-                    </span>
+              {/* Step 3: Options */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <h2 className="mb-3 text-sm font-bold text-slate-900">
+                  {mode === 'full_mock' ? '2.' : '3.'} Question Count &amp; Options
+                </h2>
+
+                <div className="space-y-4">
+                  {mode !== 'full_mock' && (
+                    <div>
+                      <p className="mb-1.5 text-xs font-semibold text-slate-600">
+                        Number of Questions (Max 180)
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {[10, 15, 30, 45, 75, 90, 180].map((cnt) => (
+                          <button
+                            key={cnt}
+                            type="button"
+                            onClick={() => setQuestionCount(cnt)}
+                            className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                              questionCount === cnt
+                                ? 'border-blue-600 bg-blue-600 text-white'
+                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {cnt} Qs
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   )}
-                </div>
 
-                {meta.isPremium && pyqOnly && (
-                  <div className="sm:col-span-2">
-                    <select
-                      value={year}
-                      onChange={(e) => setYear(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
-                    >
-                      <option value="">All PYQ Years</option>
-                      {['2026', '2025', '2024', '2023'].map((yr) => (
-                        <option key={yr} value={yr}>
-                          {yr}
-                        </option>
+                  <div>
+                    <p className="mb-1.5 text-xs font-semibold text-slate-600">Difficulty</p>
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { id: 'all', label: 'Mixed' },
+                        { id: 'easy', label: 'Easy' },
+                        { id: 'medium', label: 'Medium' },
+                        { id: 'hard', label: 'Hard' },
+                      ].map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => setDifficulty(d.id)}
+                          className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold ${
+                            difficulty === d.id
+                              ? 'border-slate-900 bg-slate-900 text-white'
+                              : 'border-slate-200 bg-white text-slate-700'
+                          }`}
+                        >
+                          {d.label}
+                        </button>
                       ))}
-                    </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2">
+                    <label className="flex cursor-pointer items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-800">PYQ Filter Only</p>
+                        <p className="text-[11px] text-slate-500">Previous Year Questions</p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={pyqOnly}
+                        onChange={(e) => setPyqOnly(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                      />
+                    </label>
+
+                    <label className="flex cursor-pointer items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-800">Strict CBT Timer</p>
+                        <p className="text-[11px] text-slate-500">Uncheck for untimed practice</p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={timerEnabled}
+                        onChange={(e) => setTimerEnabled(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                      />
+                    </label>
+
+                    {pyqOnly && (
+                      <div className="sm:col-span-2">
+                        <select
+                          value={year}
+                          onChange={(e) => setYear(e.target.value)}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                        >
+                          <option value="">All PYQ Years</option>
+                          {['2026', '2025', '2024', '2023'].map((yr) => (
+                            <option key={yr} value={yr}>
+                              {yr}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={generating || loading || meta.remainingToday <= 0}
+                  onClick={handleGenerate}
+                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 py-3 text-sm font-bold text-white shadow-sm transition hover:from-blue-700 hover:to-cyan-700 disabled:opacity-60"
+                >
+                  <Play className="h-4 w-4" />
+                  {meta.remainingToday <= 0
+                    ? `Daily Limit Reached (${meta.dailyLimit}/${meta.dailyLimit})`
+                    : generating
+                      ? 'Generating Practice Test...'
+                      : 'Generate & Start Practice Test'}
+                </button>
+              </div>
+            </div>
+
+            {/* Right Column: Summary & Recent Practice Tests */}
+            <div className="space-y-5">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="mb-3 flex items-center gap-2">
+                  <Sliders className="h-4 w-4 text-blue-600" />
+                  <h3 className="text-sm font-bold text-slate-900">Session Summary</h3>
+                </div>
+                <div className="space-y-2 text-xs text-slate-600">
+                  <div className="flex justify-between">
+                    <span>Exam</span>
+                    <span className="font-bold text-slate-900">{exam.replace('_', ' ')}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Mode</span>
+                    <span className="font-bold capitalize text-slate-900">
+                      {mode.replace('_', ' ')}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Target Questions</span>
+                    <span className="font-bold text-slate-900">{questionCount}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Remaining Today</span>
+                    <span className="font-bold text-blue-700">
+                      {meta.remainingToday} / {meta.dailyLimit}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="mb-3 flex items-center gap-2">
+                  <Layers className="h-4 w-4 text-cyan-600" />
+                  <h3 className="text-sm font-bold text-slate-900">Recent Custom Practice</h3>
+                </div>
+                {meta.recentPracticeTests.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No custom practice sessions generated yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {meta.recentPracticeTests.map((pt) => (
+                      <div
+                        key={pt._id}
+                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs"
+                      >
+                        <p className="font-semibold text-slate-900">{pt.title}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          {pt.questionCount} Qs • {pt.durationMinutes} mins •{' '}
+                          {new Date(pt.createdAt).toLocaleDateString('en-IN')}
+                        </p>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
             </div>
-
-            <button
-              type="button"
-              disabled={generating || loading}
-              onClick={handleGenerate}
-              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 py-3 text-sm font-bold text-white shadow-sm transition hover:from-blue-700 hover:to-cyan-700 disabled:opacity-60"
-            >
-              <Play className="h-4 w-4" />
-              {generating ? 'Generating Practice Test...' : 'Generate & Start Practice Test'}
-            </button>
           </div>
-        </div>
-
-        {/* Right Column: Summary & Recent Practice Tests */}
-        <div className="space-y-5">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <div className="mb-3 flex items-center gap-2">
-              <Sliders className="h-4 w-4 text-blue-600" />
-              <h3 className="text-sm font-bold text-slate-900">Session Summary</h3>
-            </div>
-            <div className="space-y-2 text-xs text-slate-600">
-              <div className="flex justify-between">
-                <span>Exam</span>
-                <span className="font-bold text-slate-900">{exam.replace('_', ' ')}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Mode</span>
-                <span className="font-bold capitalize text-slate-900">
-                  {mode.replace('_', ' ')}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span>Target Questions</span>
-                <span className="font-bold text-slate-900">{questionCount}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Remaining Today</span>
-                <span className="font-bold text-blue-700">
-                  {meta.remainingToday} / {meta.dailyLimit}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <div className="mb-3 flex items-center gap-2">
-              <Layers className="h-4 w-4 text-cyan-600" />
-              <h3 className="text-sm font-bold text-slate-900">Recent Custom Practice</h3>
-            </div>
-            {meta.recentPracticeTests.length === 0 ? (
-              <p className="text-xs text-slate-500">
-                No custom practice sessions generated yet.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {meta.recentPracticeTests.map((pt) => (
-                  <div
-                    key={pt._id}
-                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs"
-                  >
-                    <p className="font-semibold text-slate-900">{pt.title}</p>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      {pt.questionCount} Qs • {pt.durationMinutes} mins •{' '}
-                      {new Date(pt.createdAt).toLocaleDateString('en-IN')}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Upgrade Modal */}
-      {upgradeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2 text-slate-900">
-                <Crown className="h-5 w-5 text-amber-500" />
-                <h2 className="text-base font-bold">Unlock Premium Custom Practice</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setUpgradeModal('')}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <p className="text-sm text-slate-700">{upgradeModal}</p>
-
-            <ul className="mt-4 space-y-1.5 rounded-xl border border-blue-100 bg-blue-50/60 p-3.5 text-xs text-slate-700">
-              <li>• Up to 10 custom practice tests per day</li>
-              <li>• Part-wise (multi-chapter) &amp; Custom Full Mock presets</li>
-              <li>• Up to 180 questions, PYQ Year filter &amp; Untimed mode</li>
-            </ul>
-
-            <div className="mt-5 flex flex-wrap justify-end gap-2">
-              <Link
-                to="/student/notes"
-                onClick={() => setUpgradeModal('')}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                View Notes Plans
-              </Link>
-              <Link
-                to="/student/tests"
-                onClick={() => setUpgradeModal('')}
-                className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 px-4 py-2 text-xs font-bold text-white hover:from-blue-700 hover:to-cyan-700"
-              >
-                Explore Paid Test Series
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-          </div>
-        </div>
+        </>
       )}
     </DashboardLayout>
   );
