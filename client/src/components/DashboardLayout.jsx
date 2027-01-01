@@ -14,7 +14,9 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
   const isStudent = user?.role === 'student';
   const isPremium = Boolean(user?.isPremium);
   const capabilities = user?.capabilities || {};
-  const hasCustomPractice = Boolean(capabilities.customPractice);
+  const hasCustomPractice = Boolean(user?.hasCustomPractice ?? capabilities.customPractice);
+  const hasPaidNotes = Boolean(user?.hasPaidNotes ?? capabilities.hasAnyPaidNotes);
+  const hasPaidTestSeries = Boolean(user?.hasPaidTestSeries ?? capabilities.hasAnyPaidTestSeries);
   const expiryLabel = user?.entitlementExpiresAt
     ? new Date(user.entitlementExpiresAt).toLocaleDateString('en-IN', {
         day: '2-digit',
@@ -249,9 +251,9 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
                     <p className="mb-1.5 font-semibold text-slate-700">Granted Capabilities</p>
                     <div className="flex flex-wrap gap-1.5">
                       {[
-                        { label: 'Custom Practice', active: Boolean(capabilities.customPractice) },
-                        { label: 'Paid Notes', active: Boolean(capabilities.hasAnyPaidNotes) },
-                        { label: 'Paid Test Series', active: Boolean(capabilities.hasAnyPaidTestSeries) },
+                        { label: 'Custom Practice', active: hasCustomPractice },
+                        { label: 'Paid Notes', active: hasPaidNotes },
+                        { label: 'Paid Test Series', active: hasPaidTestSeries },
                       ].map((cap) => (
                         <span
                           key={cap.label}
