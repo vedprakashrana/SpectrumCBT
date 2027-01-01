@@ -330,7 +330,12 @@ router.post('/generate', async (req, res) => {
     return res.status(201).json({
       testId: createdTest._id,
       startData: {
-        attemptId: attempt._id,
+        attempt: {
+          _id: attempt._id,
+          tabSwitchCount: 0,
+          tabSwitchWarnings: 0,
+          answers: attempt.answers,
+        },
         remainingSeconds: resolvedDuration * 60,
         test: {
           _id: createdTest._id,
