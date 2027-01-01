@@ -38,10 +38,47 @@ export default function StudentNotes() {
   // Anti-leak Page-by-Page Viewer state
   const [viewerNote, setViewerNote] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageInput, setPageInput] = useState('1');
   const [zoom, setZoom] = useState(1);
   const [pageBlobUrl, setPageBlobUrl] = useState('');
   const [loadingPage, setLoadingPage] = useState(false);
   const [pageError, setPageError] = useState('');
+
+  useEffect(() => {
+    setPageInput(String(currentPage));
+  }, [currentPage]);
+
+  useEffect(() => {
+    if (!viewerNote) return undefined;
+    const handleKeyDown = (e) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'ArrowLeft') {
+        setCurrentPage((p) => Math.max(1, p - 1));
+      } else if (e.key === 'ArrowRight') {
+        setCurrentPage((p) => Math.min(viewerNote.pageCount, p + 1));
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [viewerNote]);
+
+  const commitPageJump = () => {
+    if (!viewerNote) return;
+    const trimmed = String(pageInput).trim();
+    if (!trimmed) {
+      setPageInput(String(currentPage));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setPageInput(String(currentPage));
+      return;
+    }
+    const clamped = Math.min(Math.max(1, Math.trunc(parsed)), viewerNote.pageCount);
+    setCurrentPage(clamped);
+    setPageInput(String(clamped));
+  };
 
   const loadPlaylists = async () => {
     setLoading(true);
@@ -672,7 +709,7 @@ export default function StudentNotes() {
           </div>
 
           {/* Bottom Page Navigation */}
-          <div className="flex items-center justify-center gap-3 border-t border-slate-800 bg-slate-900 px-4 py-2.5">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 border-t border-slate-800 bg-slate-900 px-4 py-2.5">
             <button
               type="button"
               disabled={currentPage <= 1}
@@ -682,9 +719,35 @@ export default function StudentNotes() {
               <ChevronLeft className="h-4 w-4" />
               Prev
             </button>
-            <span className="text-xs font-semibold text-slate-300">
-              Page {currentPage} of {viewerNote.pageCount}
-            </span>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                commitPageJump();
+              }}
+              className="inline-flex items-center gap-1.5"
+            >
+              <input
+                type="number"
+                min={1}
+                max={viewerNote.pageCount}
+                value={pageInput}
+                onChange={(e) => setPageInput(e.target.value)}
+                onBlur={commitPageJump}
+                aria-label="Jump to page"
+                className="w-14 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-center text-xs font-semibold text-white focus:border-cyan-400 focus:outline-none"
+              />
+              <span className="text-xs font-semibold text-slate-300">
+                / {viewerNote.pageCount}
+              </span>
+              <button
+                type="submit"
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-semibold text-cyan-300 hover:bg-slate-700"
+              >
+                Go
+              </button>
+            </form>
+
             <button
               type="button"
               disabled={currentPage >= viewerNote.pageCount}
