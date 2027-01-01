@@ -2,6 +2,11 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const Enrollment = require('../models/Enrollment');
+const NoteEnrollment = require('../models/NoteEnrollment');
+const PracticeEntitlement = require('../models/PracticeEntitlement');
+const PaymentOrder = require('../models/PaymentOrder');
+const practiceRoutes = require('./practice');
 const { protect } = require('../middleware/auth');
 
 const router = express.Router();
@@ -89,10 +94,58 @@ router.post('/login', async (req, res) => {
 
 /**
  * GET /api/auth/me
- * Return the currently authenticated user.
+ * Return the currently authenticated user along with live Premium entitlement status.
  */
-router.get('/me', protect, (req, res) => {
-  return res.json({ user: req.user });
+router.get('/me', protect, async (req, res) => {
+  try {
+    const userObj = req.user.toObject ? req.user.toObject() : { ...req.user };
+    const [cfg, isPremium, practiceEnt, seriesEnrolls, noteEnrolls, recentPayments] =
+      await Promise.all([
+        practiceRoutes.getPracticeConfig(),
+        practiceRoutes.isUserPremium(req.user),
+        PracticeEntitlement.findOne({ userId: req.user._id, status: 'active' }).lean(),
+        Enrollment.find({ userId: req.user._id })
+          .populate('seriesId', 'title exam accessType')
+          .lean(),
+        NoteEnrollment.find({ studentId: req.user._id, status: 'enrolled' })
+          .populate('playlistId', 'title exam accessType')
+          .lean(),
+        PaymentOrder.find({ userId: req.user._id })
+          .sort({ createdAt: -1 })
+          .limit(5)
+          .select('amount currency method status purchaseType createdAt')
+          .lean(),
+      ]);
+
+    const activeEnrollments = [
+      ...(practiceEnt ? [{ type: 'Custom Practice', title: 'Custom Practice Builder' }] : []),
+      ...seriesEnrolls
+        .filter((e) => e.seriesId)
+        .map((e) => ({
+          type: e.seriesId.accessType === 'PAID' ? 'Paid Test Series' : 'Free Test Series',
+          title: e.seriesId.title,
+        })),
+      ...noteEnrolls
+        .filter((n) => n.playlistId)
+        .map((n) => ({
+          type: n.playlistId.accessType === 'paid' ? 'Paid Notes' : 'Free Notes',
+          title: n.playlistId.title,
+        })),
+    ];
+
+    return res.json({
+      user: {
+        ...userObj,
+        isPremium,
+        activePlan: isPremium ? 'Premium' : 'Free',
+        practicePriceInr: Number(cfg.priceInr || 99),
+        activeEnrollments,
+        recentPayments,
+      },
+    });
+  } catch (err) {
+    return res.json({ user: req.user });
+  }
 });
 
 module.exports = router;

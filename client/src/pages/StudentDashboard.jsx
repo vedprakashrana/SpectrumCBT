@@ -11,6 +11,8 @@ import {
   HelpCircle,
   BarChart2,
   ArrowRight,
+  Crown,
+  Lock,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -117,7 +119,7 @@ export default function StudentDashboard() {
           ? new Date(dt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
           : `Test ${idx + 1}`;
         return {
-          shortLabel: `T${idx + 1} (${dateLabel})`,
+          shortLabel: `T${idx + 1}`,
           fullTitle: a.testId?.title || `Test ${idx + 1}`,
           dateLabel,
           score: a.score ?? 0,
@@ -187,6 +189,21 @@ export default function StudentDashboard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {user?.role === 'student' && !user?.isPremium && (
+            <Link
+              to="/student/practice"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/40 bg-amber-400/15 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-400/25"
+            >
+              <Lock className="h-3.5 w-3.5" />
+              Unlock Practice ₹{user?.practicePriceInr || 99}
+            </Link>
+          )}
+          {user?.isPremium && (
+            <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200">
+              <Crown className="h-3.5 w-3.5 text-amber-300" />
+              Premium Active
+            </span>
+          )}
           {latestAttempt && (
             <Link
               to={`/student/results/${latestAttempt._id}`}
@@ -280,7 +297,9 @@ export default function StudentDashboard() {
             {loading ? '—' : `${avgAccuracy}%`}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-500">
-            {latestAttempt ? `Latest test: ${latestAttempt.accuracy ?? 0}%` : 'Correct / attempted'}
+            {testsAttempted === 0
+              ? 'Complete a test to measure'
+              : `Latest test: ${latestAttempt?.accuracy ?? 0}% accuracy`}
           </p>
         </div>
       </div>
@@ -358,7 +377,7 @@ export default function StudentDashboard() {
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart
                   data={chartData}
-                  margin={{ top: 10, right: 16, left: 0, bottom: 18 }}
+                  margin={{ top: 10, right: 28, left: 4, bottom: 20 }}
                 >
                   <defs>
                     <linearGradient id="scoreGrad" x1="0" y1="0" x2="0" y2="1">
@@ -371,11 +390,12 @@ export default function StudentDashboard() {
                     dataKey="shortLabel"
                     tick={{ fontSize: 11, fill: '#475569' }}
                     interval={0}
+                    padding={{ left: 14, right: 24 }}
                     tickMargin={8}
                     label={{
-                      value: 'Attempt & Date',
+                      value: 'Test Attempt (hover for title & date)',
                       position: 'insideBottom',
-                      offset: -10,
+                      offset: -12,
                       fontSize: 11,
                       fill: '#64748b',
                     }}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { LogOut, Menu, X } from 'lucide-react';
+import { LogOut, Menu, X, Crown, Lock, User as UserIcon, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export default function DashboardLayout({ title, subtitle, navItems, children }) {
@@ -8,6 +8,11 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  const practicePrice = user?.practicePriceInr || 99;
+  const isStudent = user?.role === 'student';
+  const isPremium = Boolean(user?.isPremium);
 
   const handleLogout = () => {
     logout();
@@ -54,19 +59,28 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
                 >
                   <Icon className="h-4 w-4 shrink-0" />
                   <span>{item.label}</span>
+                  {item.path === '/student/practice' && isStudent && !isPremium && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                      <Lock className="h-2.5 w-2.5" />
+                      PRO
+                    </span>
+                  )}
                 </Link>
               );
             })}
           </nav>
 
-          {/* Right: Subtle Role Badge + Clean Outlined Sign Out */}
+          {/* Right: Clickable Name Pill (opens Profile/Plan Modal) + Sign Out */}
           <div className="hidden lg:flex items-center gap-2.5 shrink-0">
-            <span
-              title={`${user?.name} (${user?.role})`}
-              className="max-w-[140px] truncate whitespace-nowrap rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 ring-1 ring-inset ring-slate-200"
+            <button
+              type="button"
+              onClick={() => setProfileOpen(true)}
+              title="View Profile & Membership Plan"
+              className="inline-flex max-w-[170px] items-center gap-1.5 truncate whitespace-nowrap rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 ring-1 ring-inset ring-slate-200 transition hover:bg-slate-200/70"
             >
-              {user?.role === 'admin' ? 'Admin' : user?.name}
-            </span>
+              <UserIcon className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+              <span className="truncate">{user?.role === 'admin' ? 'Admin' : user?.name}</span>
+            </button>
             <button
               type="button"
               onClick={handleLogout}
@@ -116,10 +130,19 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
               );
             })}
             <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
-              <div className="text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setProfileOpen(true);
+                }}
+                className="text-left text-xs"
+              >
                 <p className="font-bold text-slate-900">{user?.name}</p>
-                <p className="text-slate-500 capitalize">{user?.role}</p>
-              </div>
+                <p className="text-blue-600 font-semibold">
+                  {isStudent ? (isPremium ? 'Premium Active' : `Free Plan • Upgrade ₹${practicePrice}`) : 'Admin'}
+                </p>
+              </button>
               <button
                 type="button"
                 onClick={handleLogout}
@@ -135,19 +158,146 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
 
       {/* Page Subheader */}
       <div className="border-b border-slate-200/80 bg-white/70">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 sm:px-6">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-4 sm:px-6">
           <div>
             <h1 className="text-lg font-bold text-slate-900 sm:text-xl">{title}</h1>
             {subtitle && <p className="text-xs text-slate-500 sm:text-sm">{subtitle}</p>}
           </div>
-          <span className="hidden sm:inline-flex items-center rounded-full bg-cyan-50 px-3 py-1 text-xs font-semibold text-cyan-700 ring-1 ring-inset ring-cyan-600/20">
-            {user?.role === 'admin' ? 'Admin Portal' : 'Student Portal'}
-          </span>
+          <div className="flex items-center gap-2">
+            {isStudent &&
+              (isPremium ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                  <Crown className="h-3.5 w-3.5 text-amber-500" />
+                  Premium Active
+                </span>
+              ) : (
+                <Link
+                  to="/student/practice"
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800 ring-1 ring-inset ring-amber-200 transition hover:bg-amber-100"
+                >
+                  <Lock className="h-3 w-3" />
+                  Free Plan • Upgrade ₹{practicePrice}
+                </Link>
+              ))}
+            <span className="hidden sm:inline-flex items-center rounded-full bg-cyan-50 px-3 py-1 text-xs font-semibold text-cyan-700 ring-1 ring-inset ring-cyan-600/20">
+              {user?.role === 'admin' ? 'Admin Portal' : 'Student Portal'}
+            </span>
+          </div>
         </div>
       </div>
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+
+      {/* Compact Profile & Plan Modal */}
+      {profileOpen && (
+        <div
+          onClick={() => setProfileOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">{user?.name}</h2>
+                <p className="text-xs text-slate-500">{user?.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 text-xs">
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                <span className="font-semibold text-slate-600">Membership Plan</span>
+                {user?.role === 'admin' ? (
+                  <span className="font-bold text-blue-700">Administrator</span>
+                ) : isPremium ? (
+                  <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+                    <Crown className="h-3.5 w-3.5 text-amber-500" />
+                    Premium Active
+                  </span>
+                ) : (
+                  <Link
+                    to="/student/practice"
+                    onClick={() => setProfileOpen(false)}
+                    className="font-bold text-amber-700 hover:underline"
+                  >
+                    Free Plan • Upgrade ₹{practicePrice}
+                  </Link>
+                )}
+              </div>
+
+              {isStudent && (
+                <>
+                  <div>
+                    <p className="mb-1.5 font-semibold text-slate-700">
+                      Active Enrollments ({(user?.activeEnrollments || []).length})
+                    </p>
+                    {(user?.activeEnrollments || []).length === 0 ? (
+                      <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-slate-500">
+                        No active enrollments yet.
+                      </p>
+                    ) : (
+                      <div className="max-h-32 space-y-1.5 overflow-y-auto">
+                        {(user?.activeEnrollments || []).map((en, i) => (
+                          <div
+                            key={i}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5"
+                          >
+                            <span className="truncate font-semibold text-slate-800">{en.title}</span>
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" />
+                              {en.type}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <p className="mb-1.5 font-semibold text-slate-700">Recent Payments</p>
+                    {(user?.recentPayments || []).length === 0 ? (
+                      <p className="text-slate-500">No payment transactions yet.</p>
+                    ) : (
+                      <div className="max-h-28 space-y-1.5 overflow-y-auto">
+                        {(user?.recentPayments || []).map((po) => (
+                          <div
+                            key={po._id}
+                            className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5"
+                          >
+                            <span className="font-semibold text-slate-700">
+                              ₹{po.amount} • {po.purchaseType?.replace('_', ' ')}
+                            </span>
+                            <span
+                              className={`font-bold ${
+                                po.status === 'PAID' || po.status === 'APPROVED'
+                                  ? 'text-emerald-700'
+                                  : po.status === 'PENDING'
+                                    ? 'text-amber-700'
+                                    : 'text-slate-500'
+                              }`}
+                            >
+                              {po.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

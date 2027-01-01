@@ -37,6 +37,7 @@ export function AuthProvider({ children }) {
     });
     setStoredToken(data.token);
     setUser(data.user);
+    loadCurrentUser();
     return data.user;
   };
 
@@ -47,6 +48,7 @@ export function AuthProvider({ children }) {
     });
     setStoredToken(data.token);
     setUser(data.user);
+    loadCurrentUser();
     return data.user;
   };
 
@@ -56,7 +58,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshUser: loadCurrentUser }}>
       {children}
     </AuthContext.Provider>
   );
