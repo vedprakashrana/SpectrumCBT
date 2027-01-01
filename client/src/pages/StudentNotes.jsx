@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Lock,
@@ -13,11 +13,103 @@ import {
   Sparkles,
   X,
   Eye,
+  PanelLeft,
 } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
 import { STUDENT_NAV_ITEMS } from '../constants/studentNav';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest, getStoredToken, API_BASE_URL } from '../services/api';
+
+function LazyNoteThumbnail({ noteId, pageNo, isActive, watermarkLabel, onSelect }) {
+  const cardRef = useRef(null);
+  const [shouldLoad, setShouldLoad] = useState(false);
+  const [thumbUrl, setThumbUrl] = useState('');
+
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el || shouldLoad) return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setShouldLoad(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '120px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [shouldLoad]);
+
+  useEffect(() => {
+    if (!shouldLoad) return undefined;
+    let active = true;
+    let objUrl = '';
+    const token = getStoredToken();
+    fetch(`${API_BASE_URL}/notes/${noteId}/pages/${pageNo}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!active || !blob) return;
+        objUrl = URL.createObjectURL(blob);
+        setThumbUrl(objUrl);
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, [shouldLoad, noteId, pageNo]);
+
+  useEffect(() => {
+    if (isActive && cardRef.current) {
+      cardRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [isActive]);
+
+  return (
+    <button
+      ref={cardRef}
+      type="button"
+      onClick={() => onSelect(pageNo)}
+      onContextMenu={(e) => e.preventDefault()}
+      className={`group relative w-full select-none overflow-hidden rounded-lg border p-1.5 text-left transition ${
+        isActive
+          ? 'border-cyan-400 bg-slate-800 ring-2 ring-cyan-400/40'
+          : 'border-slate-700/80 bg-slate-900 hover:border-slate-500'
+      }`}
+    >
+      <div className="relative aspect-[3/4] w-full overflow-hidden rounded bg-white">
+        {thumbUrl ? (
+          <img
+            src={thumbUrl}
+            alt={`Thumbnail ${pageNo}`}
+            draggable={false}
+            onDragStart={(e) => e.preventDefault()}
+            className="pointer-events-none h-full w-full object-cover select-none"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center bg-slate-800 text-[10px] font-semibold text-slate-400">
+            {shouldLoad ? 'Loading...' : `Page ${pageNo}`}
+          </div>
+        )}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-20"
+        >
+          <span className="-rotate-25 truncate px-1 text-[8px] font-bold text-slate-900">
+            {watermarkLabel}
+          </span>
+        </div>
+      </div>
+      <div className="mt-1 flex items-center justify-between px-0.5 text-[10px] font-semibold">
+        <span className={isActive ? 'text-cyan-300' : 'text-slate-400'}>Page {pageNo}</span>
+      </div>
+    </button>
+  );
+}
 
 export default function StudentNotes() {
   const { user } = useAuth();
@@ -40,6 +132,9 @@ export default function StudentNotes() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState('1');
   const [zoom, setZoom] = useState(1);
+  const [showThumbnails, setShowThumbnails] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : false
+  );
   const [pageBlobUrl, setPageBlobUrl] = useState('');
   const [loadingPage, setLoadingPage] = useState(false);
   const [pageError, setPageError] = useState('');
@@ -589,6 +684,9 @@ export default function StudentNotes() {
                           setViewerNote(ch);
                           setCurrentPage(1);
                           setZoom(1);
+                          setShowThumbnails(
+                            typeof window !== 'undefined' ? window.innerWidth >= 768 : false
+                          );
                           setPageBlobUrl('');
                         }}
                         className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
@@ -618,11 +716,26 @@ export default function StudentNotes() {
         >
           {/* Top Viewer Controls */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-4 py-2.5">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-bold text-white">{viewerNote.title}</p>
-              <p className="text-[11px] text-slate-400">
-                {viewerNote.chapter} • {viewerNote.tag}
-              </p>
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowThumbnails((s) => !s)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  showThumbnails
+                    ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-300'
+                    : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                }`}
+                title="Toggle Page Thumbnails"
+              >
+                <PanelLeft className="h-4 w-4" />
+                <span className="hidden sm:inline">Thumbnails</span>
+              </button>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-white">{viewerNote.title}</p>
+                <p className="text-[11px] text-slate-400">
+                  {viewerNote.chapter} • {viewerNote.tag}
+                </p>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -665,46 +778,88 @@ export default function StudentNotes() {
             </div>
           </div>
 
-          {/* Protected Page Canvas Area */}
-          <div className="relative flex-1 overflow-auto bg-slate-900/95 p-3 sm:p-6">
-            <div className="mx-auto flex min-h-full max-w-4xl items-center justify-center">
-              {loadingPage ? (
-                <div className="flex flex-col items-center gap-2 text-xs text-slate-400">
-                  <FileText className="h-8 w-8 animate-pulse text-cyan-400" />
-                  Rendering protected page {currentPage}...
-                </div>
-              ) : pageError ? (
-                <div className="rounded-xl border border-red-500/40 bg-red-950/50 px-5 py-4 text-sm text-red-200">
-                  {pageError}
-                </div>
-              ) : (
+          {/* Body: Collapsible Thumbnail Sidebar + Protected Page Canvas */}
+          <div className="relative flex flex-1 overflow-hidden">
+            {showThumbnails && (
+              <>
+                {/* Mobile backdrop */}
                 <div
-                  className="relative overflow-hidden rounded-lg bg-white shadow-2xl"
-                  style={{ width: `${Math.round(zoom * 100)}%`, maxWidth: '100%' }}
-                >
-                  <img
-                    src={pageBlobUrl}
-                    alt={`Page ${currentPage}`}
-                    draggable={false}
-                    onDragStart={(e) => e.preventDefault()}
-                    className="pointer-events-none block h-auto w-full select-none"
-                  />
-                  {/* Tiled Dynamic Student Watermark */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 grid grid-cols-2 gap-8 overflow-hidden p-4 opacity-20 sm:grid-cols-3"
-                  >
-                    {Array.from({ length: 12 }).map((_, i) => (
-                      <div
-                        key={i}
-                        className="flex items-center justify-center -rotate-25 text-center text-[10px] font-bold text-slate-800 sm:text-xs"
-                      >
-                        {watermarkText}
-                      </div>
+                  onClick={() => setShowThumbnails(false)}
+                  className="fixed inset-0 top-14 z-10 bg-black/50 md:hidden"
+                />
+                <aside className="absolute inset-y-0 left-0 z-20 flex w-44 shrink-0 flex-col border-r border-slate-800 bg-slate-950/95 md:static">
+                  <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2 text-[11px] font-semibold text-slate-400">
+                    <span>Pages ({viewerNote.pageCount})</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowThumbnails(false)}
+                      className="rounded p-0.5 hover:bg-slate-800 md:hidden"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex-1 space-y-2 overflow-y-auto p-2.5">
+                    {Array.from({ length: viewerNote.pageCount }, (_, i) => i + 1).map((pNo) => (
+                      <LazyNoteThumbnail
+                        key={`${viewerNote._id}-${pNo}`}
+                        noteId={viewerNote._id}
+                        pageNo={pNo}
+                        isActive={currentPage === pNo}
+                        watermarkLabel={user?.name || 'Spectrum CBT'}
+                        onSelect={(targetPage) => {
+                          setCurrentPage(targetPage);
+                          if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                            setShowThumbnails(false);
+                          }
+                        }}
+                      />
                     ))}
                   </div>
-                </div>
-              )}
+                </aside>
+              </>
+            )}
+
+            {/* Protected Page Canvas Area */}
+            <div className="relative flex-1 overflow-auto bg-slate-900/95 p-3 sm:p-6">
+              <div className="mx-auto flex min-h-full max-w-4xl items-center justify-center">
+                {loadingPage ? (
+                  <div className="flex flex-col items-center gap-2 text-xs text-slate-400">
+                    <FileText className="h-8 w-8 animate-pulse text-cyan-400" />
+                    Rendering protected page {currentPage}...
+                  </div>
+                ) : pageError ? (
+                  <div className="rounded-xl border border-red-500/40 bg-red-950/50 px-5 py-4 text-sm text-red-200">
+                    {pageError}
+                  </div>
+                ) : (
+                  <div
+                    className="relative overflow-hidden rounded-lg bg-white shadow-2xl"
+                    style={{ width: `${Math.round(zoom * 100)}%`, maxWidth: '100%' }}
+                  >
+                    <img
+                      src={pageBlobUrl}
+                      alt={`Page ${currentPage}`}
+                      draggable={false}
+                      onDragStart={(e) => e.preventDefault()}
+                      className="pointer-events-none block h-auto w-full select-none"
+                    />
+                    {/* Tiled Dynamic Student Watermark */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 grid grid-cols-2 gap-8 overflow-hidden p-4 opacity-20 sm:grid-cols-3"
+                    >
+                      {Array.from({ length: 12 }).map((_, i) => (
+                        <div
+                          key={i}
+                          className="flex items-center justify-center -rotate-25 text-center text-[10px] font-bold text-slate-800 sm:text-xs"
+                        >
+                          {watermarkText}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
