@@ -113,6 +113,79 @@ export default function AdminDashboard() {
     page: 1,
   });
 
+  // Premium Pricing & Offers (Custom Practice)
+  const [pricingForm, setPricingForm] = useState({
+    priceInr: 99,
+    compareAtPriceInr: '',
+    offerLabel: '',
+    offerEndsAt: '',
+    isEnabled: true,
+    reason: '',
+  });
+  const [pricingSaving, setPricingSaving] = useState(false);
+  const [pricingFeedback, setPricingFeedback] = useState({ type: '', text: '' });
+
+  const loadPricingConfig = async () => {
+    try {
+      const data = await apiRequest('/admin/practice/config');
+      if (data?.config) {
+        const c = data.config;
+        setPricingForm({
+          priceInr: c.priceInr ?? 99,
+          compareAtPriceInr: c.compareAtPriceInr ?? '',
+          offerLabel: c.offerLabel || '',
+          offerEndsAt: c.offerEndsAt ? new Date(c.offerEndsAt).toISOString().slice(0, 10) : '',
+          isEnabled: c.isEnabled !== false,
+          reason: '',
+        });
+      }
+    } catch {
+      // keep defaults
+    }
+  };
+
+  const handleSavePricing = async (e) => {
+    e.preventDefault();
+    if (pricingSaving) return;
+    setPricingSaving(true);
+    setPricingFeedback({ type: '', text: '' });
+    try {
+      const data = await apiRequest('/admin/practice/config', {
+        method: 'PUT',
+        body: JSON.stringify({
+          priceInr: Number(pricingForm.priceInr) || 99,
+          compareAtPriceInr:
+            pricingForm.compareAtPriceInr === '' || pricingForm.compareAtPriceInr === null
+              ? null
+              : Number(pricingForm.compareAtPriceInr),
+          offerLabel: pricingForm.offerLabel || '',
+          offerEndsAt: pricingForm.offerEndsAt || null,
+          isEnabled: Boolean(pricingForm.isEnabled),
+          reason: pricingForm.reason || '',
+        }),
+      });
+      if (data?.config) {
+        const c = data.config;
+        setPricingForm({
+          priceInr: c.priceInr ?? 99,
+          compareAtPriceInr: c.compareAtPriceInr ?? '',
+          offerLabel: c.offerLabel || '',
+          offerEndsAt: c.offerEndsAt ? new Date(c.offerEndsAt).toISOString().slice(0, 10) : '',
+          isEnabled: c.isEnabled !== false,
+          reason: '',
+        });
+      }
+      setPricingFeedback({ type: 'success', text: 'Premium pricing & offer saved!' });
+    } catch (err) {
+      setPricingFeedback({
+        type: 'error',
+        text: err.message || 'Failed to save pricing',
+      });
+    } finally {
+      setPricingSaving(false);
+    }
+  };
+
   const loadAccounts = async (filters = accountFilters) => {
     setAccountsLoading(true);
     setAccountsError('');
@@ -285,6 +358,7 @@ export default function AdminDashboard() {
   };
 
   useEffect(() => {
+    loadPricingConfig();
     let active = true;
     apiRequest('/admin/dashboard-stats')
       .then((data) => {
@@ -307,11 +381,13 @@ export default function AdminDashboard() {
   const statCards = [
     {
       label: 'Total Students',
-      subtitle: 'Click to view JEE / NEET list',
+      subtitle: `${accountsSummary.premiumCount} Premium • ${accountsSummary.freeCount} Free`,
       value: stats.totalStudents,
       icon: Users,
       iconStyle: 'bg-blue-50 text-blue-600 ring-blue-100',
-      onClick: openStudentsModal,
+      onClick: () => {
+        document.getElementById('accounts-overview')?.scrollIntoView({ behavior: 'smooth' });
+      },
     },
     {
       label: 'Live Tests',
@@ -794,6 +870,126 @@ export default function AdminDashboard() {
           </table>
         </div>
       </div>
+
+      {/* Premium Pricing & Offers Section */}
+      <form
+        id="premium-pricing"
+        onSubmit={handleSavePricing}
+        className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600 ring-1 ring-inset ring-amber-200">
+              <Crown className="h-5 w-5" />
+            </span>
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Premium Pricing &amp; Offers (Custom Practice)
+              </h3>
+              <p className="text-xs text-slate-500">
+                Live Razorpay orders read this exact DB price. Update for sales or festivals without redeploying.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { label: 'Reset ₹99', patch: { priceInr: 99, compareAtPriceInr: '', offerLabel: '', offerEndsAt: '' } },
+              { label: '₹79 (20% Off)', patch: { priceInr: 79, compareAtPriceInr: 99, offerLabel: 'Limited Time' } },
+              { label: '₹49 (Festival)', patch: { priceInr: 49, compareAtPriceInr: 99, offerLabel: 'Festival Offer' } },
+            ].map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => setPricingForm((prev) => ({ ...prev, ...p.patch }))}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+              >
+                {p.label}
+              </button>
+            ))}
+            <button
+              type="submit"
+              disabled={pricingSaving}
+              className="rounded-xl bg-[#0f3460] px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+            >
+              {pricingSaving ? 'Saving...' : 'Save Pricing'}
+            </button>
+          </div>
+        </div>
+
+        {pricingFeedback.text && (
+          <div
+            className={`rounded-xl border px-4 py-2 text-xs font-semibold ${
+              pricingFeedback.type === 'error'
+                ? 'border-red-200 bg-red-50 text-red-700'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+            }`}
+          >
+            {pricingFeedback.text}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">Price (₹ INR)</label>
+            <input
+              type="number"
+              min="1"
+              max="50000"
+              required
+              value={pricingForm.priceInr}
+              onChange={(e) => setPricingForm((prev) => ({ ...prev, priceInr: e.target.value }))}
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">MRP / Strike (₹)</label>
+            <input
+              type="number"
+              min="1"
+              max="100000"
+              placeholder="e.g. 199"
+              value={pricingForm.compareAtPriceInr}
+              onChange={(e) =>
+                setPricingForm((prev) => ({ ...prev, compareAtPriceInr: e.target.value }))
+              }
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">Offer Label</label>
+            <input
+              type="text"
+              maxLength={40}
+              placeholder="Festival Offer"
+              value={pricingForm.offerLabel}
+              onChange={(e) => setPricingForm((prev) => ({ ...prev, offerLabel: e.target.value }))}
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">Offer Expiry</label>
+            <input
+              type="date"
+              value={pricingForm.offerEndsAt}
+              onChange={(e) => setPricingForm((prev) => ({ ...prev, offerEndsAt: e.target.value }))}
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+          <div className="flex items-end pb-2">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(pricingForm.isEnabled)}
+                onChange={(e) =>
+                  setPricingForm((prev) => ({ ...prev, isEnabled: e.target.checked }))
+                }
+                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+              />
+              Enable Custom Practice
+            </label>
+          </div>
+        </div>
+      </form>
 
       {/* Student Accounts & Premium Overview */}
       <div
@@ -1358,11 +1554,16 @@ export default function AdminDashboard() {
 
                   {/* Capability Toggles */}
                   <div className="space-y-3">
-                    <label className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 p-3.5 cursor-pointer hover:bg-slate-50">
+                    <label className="flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 cursor-pointer hover:bg-amber-50/70">
                       <div>
-                        <p className="text-sm font-bold text-slate-900">Custom Practice Builder</p>
-                        <p className="text-xs text-slate-500">
-                          Unlocks Chapter-wise, Part-wise &amp; Custom Full Mock generator.
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-bold text-slate-900">Custom Practice Builder</p>
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            GRANTS PREMIUM STATUS
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-600">
+                          Grants &ldquo;Premium Active&rdquo; status and unlocks Chapter-wise, Part-wise &amp; Custom Full Mock generator.
                         </p>
                       </div>
                       <input
@@ -1381,9 +1582,14 @@ export default function AdminDashboard() {
                     <div className="rounded-xl border border-slate-200 p-3.5 space-y-2.5">
                       <label className="flex items-start justify-between gap-3 cursor-pointer">
                         <div>
-                          <p className="text-sm font-bold text-slate-900">All Paid Short Notes</p>
-                          <p className="text-xs text-slate-500">
-                            Grants access to every paid Notes playlist (or pick specific ones below).
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-bold text-slate-900">All Paid Short Notes</p>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                              SEPARATE ENROLLMENT
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            Grants access to paid Notes playlists only (does not grant Custom Practice Premium status).
                           </p>
                         </div>
                         <input
@@ -1437,9 +1643,14 @@ export default function AdminDashboard() {
                     <div className="rounded-xl border border-slate-200 p-3.5 space-y-2.5">
                       <label className="flex items-start justify-between gap-3 cursor-pointer">
                         <div>
-                          <p className="text-sm font-bold text-slate-900">All Paid Test Series</p>
-                          <p className="text-xs text-slate-500">
-                            Grants access to every paid Test Series (or pick specific ones below).
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-bold text-slate-900">All Paid Test Series</p>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                              SEPARATE ENROLLMENT
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            Grants access to paid Test Series only (does not grant Custom Practice Premium status).
                           </p>
                         </div>
                         <input
