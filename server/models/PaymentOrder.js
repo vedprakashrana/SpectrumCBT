@@ -37,6 +37,15 @@ const paymentOrderSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    appliedOfferLabel: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    compareAtPriceInr: {
+      type: Number,
+      default: null,
+    },
     currency: {
       type: String,
       default: 'INR',

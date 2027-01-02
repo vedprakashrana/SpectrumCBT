@@ -10,6 +10,7 @@ const PracticeEntitlement = require('../models/PracticeEntitlement');
 const PaymentOrder = require('../models/PaymentOrder');
 const SiteSettings = require('../models/SiteSettings');
 const practiceRoutes = require('./practice');
+const { resolveActivePricing } = require('../utils/entitlements');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const { CLOUDINARY_FOLDERS, uploadBufferToCloudinary } = require('../utils/cloudinary');
 const {
@@ -285,6 +286,8 @@ router.post('/razorpay/create-order', async (req, res) => {
 
     const { seriesId, notePlaylistId, purchaseType } = req.body;
     let priceInr = 0;
+    let appliedOfferLabel = '';
+    let compareAtPriceInr = null;
     let targetType = 'series';
     let targetId = seriesId;
     let resolvedPurchaseType = 'TEST_SERIES';
@@ -301,7 +304,10 @@ router.post('/razorpay/create-order', async (req, res) => {
       if (alreadyPremium) {
         return res.status(400).json({ message: 'Custom Practice Builder is already unlocked for your account.' });
       }
-      priceInr = Number(cfg.priceInr || 99);
+      const activePricing = resolveActivePricing(cfg);
+      priceInr = activePricing.priceInr;
+      appliedOfferLabel = activePricing.offerLabel;
+      compareAtPriceInr = activePricing.compareAtPriceInr;
       await PaymentOrder.updateMany(
         {
           userId: req.user._id,
@@ -400,6 +406,8 @@ router.post('/razorpay/create-order', async (req, res) => {
       purchaseType: resolvedPurchaseType,
       amount: priceInr,
       amountPaise,
+      appliedOfferLabel,
+      compareAtPriceInr,
       currency: 'INR',
       method: 'RAZORPAY',
       status: 'PENDING',
@@ -470,8 +478,7 @@ router.post('/razorpay/verify', async (req, res) => {
     let expectedPriceInr = 0;
     const targetNotePlaylistId = order.notePlaylistId || notePlaylistId;
     if (order.purchaseType === 'PRACTICE_BUILDER') {
-      const cfg = await practiceRoutes.getPracticeConfig();
-      expectedPriceInr = Number(cfg.priceInr || 99);
+      expectedPriceInr = Number(order.amount || 99);
     } else if (targetNotePlaylistId) {
       const notePl = await NotePlaylist.findById(targetNotePlaylistId);
       if (!notePl) {
@@ -488,21 +495,6 @@ router.post('/razorpay/verify', async (req, res) => {
     }
 
     const expectedPaise = Math.round(expectedPriceInr * 100);
-    // Mark any prior abandoned/pending Razorpay attempts for this series as cancelled before creating a fresh order
-    await PaymentOrder.updateMany(
-      {
-        userId: req.user._id,
-        seriesId: series._id,
-        method: 'RAZORPAY',
-        status: 'PENDING',
-      },
-      {
-        $set: {
-          status: 'CANCELLED',
-          rejectionReason: 'Superseded by new checkout attempt',
-        },
-      }
-    );
 
     const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
     const rzpOrder = await razorpay.orders.fetch(razorpay_order_id);

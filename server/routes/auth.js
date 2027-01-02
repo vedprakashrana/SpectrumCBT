@@ -149,6 +149,7 @@ router.get('/me', protect, async (req, res) => {
         hasPaidTestSeries: entitlements.capabilities.hasAnyPaidTestSeries,
         activePlan: entitlements.activePlan,
         practicePriceInr: entitlements.practicePriceInr,
+        practicePricing: entitlements.practicePricing,
         capabilities: entitlements.capabilities,
         entitlementSource: entitlements.source,
         entitlementSources: entitlements.sources,

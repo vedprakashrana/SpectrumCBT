@@ -11,6 +11,7 @@ const PracticeEntitlement = require('../models/PracticeEntitlement');
 const { protect, authorizeRoles } = require('../middleware/auth');
 const {
   getPracticeConfig: resolvePracticeConfig,
+  resolveActivePricing,
   resolveUserEntitlements,
 } = require('../utils/entitlements');
 
@@ -121,10 +122,16 @@ router.get('/meta', async (req, res) => {
           ? 'cancelled'
           : 'none';
 
+    const activePricing = resolveActivePricing(config);
+
     return res.json({
       isPremium,
       isEnabled: Boolean(config.isEnabled),
-      priceInr: Number(config.priceInr || 99),
+      priceInr: activePricing.priceInr,
+      compareAtPriceInr: activePricing.compareAtPriceInr,
+      offerLabel: activePricing.offerLabel,
+      offerEndsAt: activePricing.offerEndsAt,
+      offerActive: activePricing.offerActive,
       dailyLimit,
       usedToday,
       remainingToday: isPremium ? Math.max(0, dailyLimit - usedToday) : 0,

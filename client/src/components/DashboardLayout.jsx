@@ -10,7 +10,12 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
-  const practicePrice = user?.practicePriceInr || 99;
+  const practicePricing = user?.practicePricing || {};
+  const practicePrice = practicePricing.priceInr || user?.practicePriceInr || 99;
+  const compareAtPrice =
+    practicePricing.compareAtPriceInr > practicePrice
+      ? practicePricing.compareAtPriceInr
+      : null;
   const isStudent = user?.role === 'student';
   const capabilities = user?.capabilities || {};
   const hasCustomPractice = Boolean(user?.hasCustomPractice ?? capabilities.customPractice);
@@ -200,6 +205,11 @@ export default function DashboardLayout({ title, subtitle, navItems, children })
                 >
                   <Lock className="h-3 w-3" />
                   Free Plan • Upgrade ₹{practicePrice}
+                  {compareAtPrice && (
+                    <span className="line-through text-amber-600/75 font-medium">
+                      ₹{compareAtPrice}
+                    </span>
+                  )}
                 </Link>
               ))}
             <span className="hidden sm:inline-flex items-center rounded-full bg-cyan-50 px-3 py-1 text-xs font-semibold text-cyan-700 ring-1 ring-inset ring-cyan-600/20">

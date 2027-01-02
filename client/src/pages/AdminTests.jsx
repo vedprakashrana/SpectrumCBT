@@ -88,10 +88,15 @@ export default function AdminTests() {
 
   const [practiceConfig, setPracticeConfig] = useState({
     priceInr: 99,
+    compareAtPriceInr: '',
+    offerLabel: '',
+    offerEndsAt: '',
     dailyTestLimit: 10,
     isEnabled: true,
+    reason: '',
     updatedAt: null,
   });
+  const [practiceAuditLogs, setPracticeAuditLogs] = useState([]);
   const [savingPracticeConfig, setSavingPracticeConfig] = useState(false);
 
   const [manageTestsSeries, setManageTestsSeries] = useState(null); // series object
@@ -110,7 +115,22 @@ export default function AdminTests() {
       setPaymentOrders(data.orders || []);
       setPendingPaymentsCount(data.pendingCount || 0);
       if (data.config) setUpiConfig(data.config);
-      if (practiceCfgData?.config) setPracticeConfig(practiceCfgData.config);
+      if (practiceCfgData?.config) {
+        const c = practiceCfgData.config;
+        setPracticeConfig({
+          priceInr: c.priceInr ?? 99,
+          compareAtPriceInr: c.compareAtPriceInr ?? '',
+          offerLabel: c.offerLabel || '',
+          offerEndsAt: c.offerEndsAt ? new Date(c.offerEndsAt).toISOString().slice(0, 10) : '',
+          dailyTestLimit: c.dailyTestLimit ?? 10,
+          isEnabled: c.isEnabled !== false,
+          reason: '',
+          updatedAt: c.updatedAt || null,
+        });
+      }
+      if (Array.isArray(practiceCfgData?.auditLogs)) {
+        setPracticeAuditLogs(practiceCfgData.auditLogs);
+      }
     } catch (err) {
       setError(err.message || 'Failed to load payment orders');
     }
@@ -125,12 +145,34 @@ export default function AdminTests() {
         method: 'PUT',
         body: JSON.stringify({
           priceInr: Number(practiceConfig.priceInr) || 99,
+          compareAtPriceInr:
+            practiceConfig.compareAtPriceInr === '' || practiceConfig.compareAtPriceInr === null
+              ? null
+              : Number(practiceConfig.compareAtPriceInr),
+          offerLabel: practiceConfig.offerLabel || '',
+          offerEndsAt: practiceConfig.offerEndsAt || null,
           dailyTestLimit: Number(practiceConfig.dailyTestLimit) || 10,
           isEnabled: Boolean(practiceConfig.isEnabled),
+          reason: practiceConfig.reason || '',
         }),
       });
-      if (data.config) setPracticeConfig(data.config);
-      setNotice('Saved Custom Practice Builder pricing & settings.');
+      if (data.config) {
+        const c = data.config;
+        setPracticeConfig({
+          priceInr: c.priceInr ?? 99,
+          compareAtPriceInr: c.compareAtPriceInr ?? '',
+          offerLabel: c.offerLabel || '',
+          offerEndsAt: c.offerEndsAt ? new Date(c.offerEndsAt).toISOString().slice(0, 10) : '',
+          dailyTestLimit: c.dailyTestLimit ?? 10,
+          isEnabled: c.isEnabled !== false,
+          reason: '',
+          updatedAt: c.updatedAt || null,
+        });
+      }
+      if (Array.isArray(data.auditLogs)) {
+        setPracticeAuditLogs(data.auditLogs);
+      }
+      setNotice('Saved Premium Pricing & Offer settings.');
     } catch (err) {
       setError(err.message || 'Failed to save practice settings');
     } finally {
@@ -1140,18 +1182,18 @@ export default function AdminTests() {
             </div>
           </form>
 
-          {/* Custom Practice Builder Pricing & Settings */}
+          {/* Premium Pricing & Offers Card */}
           <form
             onSubmit={handleSavePracticeConfig}
-            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4"
           >
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Custom Practice Builder Pricing (Premium-Only)
+                  Premium Pricing &amp; Offers (Custom Practice)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Configure the unlock price (₹), daily test cap, and availability without redeploying.
+                  Adjust unlock price, strike-through MRP, festival offer badge, and expiry without redeploying.
                 </p>
               </div>
               <button
@@ -1159,11 +1201,43 @@ export default function AdminTests() {
                 disabled={savingPracticeConfig}
                 className="rounded-xl bg-[#0f3460] px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
               >
-                {savingPracticeConfig ? 'Saving...' : 'Save Practice Settings'}
+                {savingPracticeConfig ? 'Saving...' : 'Save Pricing & Offer'}
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {/* Quick Presets */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold text-slate-500">Quick Presets:</span>
+              {[
+                {
+                  label: 'Reset ₹99',
+                  patch: { priceInr: 99, compareAtPriceInr: '', offerLabel: '', offerEndsAt: '', reason: 'Reset to standard ₹99' },
+                },
+                {
+                  label: '20% Off (₹79)',
+                  patch: { priceInr: 79, compareAtPriceInr: 99, offerLabel: 'Limited Time', reason: '20% discount preset' },
+                },
+                {
+                  label: '50% Off (₹49)',
+                  patch: { priceInr: 49, compareAtPriceInr: 99, offerLabel: 'Festival Offer', reason: '50% festival offer preset' },
+                },
+                {
+                  label: '₹149 Standard',
+                  patch: { priceInr: 149, compareAtPriceInr: '', offerLabel: '', offerEndsAt: '', reason: 'Updated to ₹149' },
+                },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setPracticeConfig((prev) => ({ ...prev, ...preset.patch }))}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
                   Unlock Price (₹ INR)
@@ -1171,10 +1245,55 @@ export default function AdminTests() {
                 <input
                   type="number"
                   min="1"
+                  max="50000"
                   required
                   value={practiceConfig.priceInr}
                   onChange={(e) =>
                     setPracticeConfig({ ...practiceConfig, priceInr: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  MRP / Strike-through Price (₹ Optional)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="100000"
+                  placeholder="e.g. 199"
+                  value={practiceConfig.compareAtPriceInr}
+                  onChange={(e) =>
+                    setPracticeConfig({ ...practiceConfig, compareAtPriceInr: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Offer Label (Optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  placeholder="e.g. Festival Offer, Holi Sale"
+                  value={practiceConfig.offerLabel}
+                  onChange={(e) =>
+                    setPracticeConfig({ ...practiceConfig, offerLabel: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Offer Expiry Date (Optional)
+                </label>
+                <input
+                  type="date"
+                  value={practiceConfig.offerEndsAt}
+                  onChange={(e) =>
+                    setPracticeConfig({ ...practiceConfig, offerEndsAt: e.target.value })
                   }
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
                 />
@@ -1195,20 +1314,74 @@ export default function AdminTests() {
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
                 />
               </div>
-              <div className="flex items-end pb-1">
-                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(practiceConfig.isEnabled)}
-                    onChange={(e) =>
-                      setPracticeConfig({ ...practiceConfig, isEnabled: e.target.checked })
-                    }
-                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
-                  />
-                  Enable Custom Practice Builder
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Change Reason (Audit Log)
                 </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Diwali flash sale"
+                  value={practiceConfig.reason}
+                  onChange={(e) =>
+                    setPracticeConfig({ ...practiceConfig, reason: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                />
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={Boolean(practiceConfig.isEnabled)}
+                  onChange={(e) =>
+                    setPracticeConfig({ ...practiceConfig, isEnabled: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                Enable Custom Practice Builder
+              </label>
+
+              <div className="flex items-center gap-2 text-xs text-slate-600">
+                <span>Student Preview:</span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 font-bold text-amber-800 ring-1 ring-inset ring-amber-200">
+                  Unlock ₹{practiceConfig.priceInr || 99}
+                  {Number(practiceConfig.compareAtPriceInr) > Number(practiceConfig.priceInr) && (
+                    <span className="line-through text-amber-600/80 font-medium">
+                      ₹{practiceConfig.compareAtPriceInr}
+                    </span>
+                  )}
+                  {practiceConfig.offerLabel && (
+                    <span className="rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] text-amber-950">
+                      {practiceConfig.offerLabel}
+                    </span>
+                  )}
+                </span>
+              </div>
+            </div>
+
+            {practiceAuditLogs.length > 0 && (
+              <div className="border-t border-slate-100 pt-3">
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Recent Price Audit Log
+                </p>
+                <div className="max-h-24 overflow-y-auto space-y-1 text-xs text-slate-600">
+                  {practiceAuditLogs.slice(0, 4).map((log) => (
+                    <div key={log._id} className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        ₹{log.oldPriceInr} → <strong>₹{log.newPriceInr}</strong>
+                        {log.offerLabel ? ` (${log.offerLabel})` : ''}
+                        {log.reason ? ` — ${log.reason}` : ''}
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {log.timestamp ? new Date(log.timestamp).toLocaleString('en-IN') : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </form>
 
           {/* Payment Requests Filter & Table */}

@@ -144,6 +144,13 @@ export default function StudentDashboard() {
     user?.hasCustomPractice ?? user?.capabilities?.customPractice
   );
   const isAdminRevoked = user?.adminGrantStatus === 'revoked';
+  const practicePricing = user?.practicePricing || {};
+  const practicePrice = practicePricing.priceInr || user?.practicePriceInr || 99;
+  const compareAtPrice =
+    practicePricing.compareAtPriceInr > practicePrice
+      ? practicePricing.compareAtPriceInr
+      : null;
+  const offerLabel = practicePricing.offerActive ? practicePricing.offerLabel : '';
 
   const liveCount = tests.filter(
     (t) => !t.isUpcoming && t.latestAttempt?.status !== 'submitted'
@@ -216,7 +223,17 @@ export default function StudentDashboard() {
               className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/40 bg-amber-400/15 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-400/25"
             >
               <Lock className="h-3.5 w-3.5" />
-              Unlock Practice ₹{user?.practicePriceInr || 99}
+              <span>Unlock ₹{practicePrice}</span>
+              {compareAtPrice && (
+                <span className="line-through text-amber-200/60 font-medium">
+                  ₹{compareAtPrice}
+                </span>
+              )}
+              {offerLabel && (
+                <span className="rounded-md bg-emerald-400/25 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                  {offerLabel}
+                </span>
+              )}
             </Link>
           ) : null}
           {latestAttempt && (

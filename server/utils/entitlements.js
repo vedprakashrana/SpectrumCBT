@@ -19,6 +19,34 @@ async function getPracticeConfig() {
   return cfg;
 }
 
+function resolveActivePricing(cfg, now = new Date()) {
+  const priceInr = Number(cfg?.priceInr || 99);
+  const rawEndsAt = cfg?.offerEndsAt ? new Date(cfg.offerEndsAt) : null;
+  const isOfferExpired = Boolean(rawEndsAt && rawEndsAt <= now);
+
+  const rawCompare =
+    cfg?.compareAtPriceInr !== null && cfg?.compareAtPriceInr !== undefined
+      ? Number(cfg.compareAtPriceInr)
+      : null;
+
+  const compareAtPriceInr =
+    !isOfferExpired && rawCompare && Number.isFinite(rawCompare) && rawCompare > priceInr
+      ? rawCompare
+      : null;
+
+  const offerLabel = !isOfferExpired ? String(cfg?.offerLabel || '').trim() : '';
+  const offerEndsAt = !isOfferExpired && rawEndsAt ? rawEndsAt : null;
+  const offerActive = Boolean(offerLabel || compareAtPriceInr);
+
+  return {
+    priceInr,
+    compareAtPriceInr,
+    offerLabel,
+    offerEndsAt,
+    offerActive,
+  };
+}
+
 /**
  * Resolves effective granular entitlements for a user by merging:
  * 1) Verified Razorpay purchases / enrollments
@@ -48,13 +76,15 @@ async function resolveUserEntitlements(user) {
   }
 
   const cfg = await getPracticeConfig();
-  const practicePriceInr = Number(cfg.priceInr || 99);
+  const pricing = resolveActivePricing(cfg);
+  const practicePriceInr = pricing.priceInr;
 
   if (user.role === 'admin') {
     return {
       isPremium: true,
       activePlan: 'Admin',
       practicePriceInr,
+      practicePricing: pricing,
       capabilities: {
         customPractice: true,
         paidNotes: true,
@@ -207,6 +237,7 @@ async function resolveUserEntitlements(user) {
     isPremium,
     activePlan,
     practicePriceInr,
+    practicePricing: pricing,
     capabilities: {
       customPractice,
       paidNotes: paidNotesAll,
@@ -268,6 +299,7 @@ function canAccessPaidTestSeries(entitlements, seriesId) {
 
 module.exports = {
   getPracticeConfig,
+  resolveActivePricing,
   resolveUserEntitlements,
   canAccessPaidNotePlaylist,
   canAccessPaidTestSeries,

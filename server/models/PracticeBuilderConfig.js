@@ -13,6 +13,23 @@ const practiceBuilderConfigSchema = new mongoose.Schema(
       required: true,
       default: 99,
       min: 1,
+      max: 50000,
+    },
+    compareAtPriceInr: {
+      type: Number,
+      default: null,
+      min: 1,
+      max: 100000,
+    },
+    offerLabel: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 40,
+    },
+    offerEndsAt: {
+      type: Date,
+      default: null,
     },
     dailyTestLimit: {
       type: Number,

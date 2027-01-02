@@ -32,6 +32,10 @@ export default function StudentPractice() {
     isPremium: false,
     isEnabled: true,
     priceInr: 99,
+    compareAtPriceInr: null,
+    offerLabel: '',
+    offerEndsAt: null,
+    offerActive: false,
     dailyLimit: 0,
     usedToday: 0,
     remainingToday: 0,
@@ -299,12 +303,24 @@ export default function StudentPractice() {
         /* Strict Premium Paywall Preview */
         <div className="mx-auto max-w-3xl space-y-6">
           <div className="rounded-2xl bg-gradient-to-r from-slate-900 via-blue-950 to-cyan-950 p-6 text-white shadow-md sm:p-8">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 px-3 py-1 text-xs font-bold text-amber-200 ring-1 ring-inset ring-amber-300/40">
-              <Crown className="h-3.5 w-3.5" />
-              Premium Feature
-            </span>
-            <h2 className="mt-3 text-2xl font-extrabold">
-              Unlock Custom Practice Test Builder — ₹{meta.priceInr}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 px-3 py-1 text-xs font-bold text-amber-200 ring-1 ring-inset ring-amber-300/40">
+                <Crown className="h-3.5 w-3.5" />
+                Premium Feature
+              </span>
+              {meta.offerActive && meta.offerLabel && (
+                <span className="inline-flex items-center rounded-full bg-emerald-400/20 px-3 py-1 text-xs font-bold text-emerald-200 ring-1 ring-inset ring-emerald-300/40">
+                  {meta.offerLabel}
+                </span>
+              )}
+            </div>
+            <h2 className="mt-3 flex flex-wrap items-baseline gap-2 text-2xl font-extrabold">
+              <span>Unlock Custom Practice Test Builder — ₹{meta.priceInr}</span>
+              {meta.compareAtPriceInr > meta.priceInr && (
+                <span className="text-base font-semibold text-slate-400 line-through">
+                  ₹{meta.compareAtPriceInr}
+                </span>
+              )}
             </h2>
             <p className="mt-2 text-sm text-slate-300">
               Practice any chapter, combine multiple subjects, or simulate full NTA-pattern JEE Main,

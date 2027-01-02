@@ -11,6 +11,7 @@ const Enrollment = require('../models/Enrollment');
 const PaymentOrder = require('../models/PaymentOrder');
 const SiteSettings = require('../models/SiteSettings');
 const PracticeBuilderConfig = require('../models/PracticeBuilderConfig');
+const PricingAuditLog = require('../models/PricingAuditLog');
 const StudentEntitlement = require('../models/StudentEntitlement');
 const EntitlementAuditLog = require('../models/EntitlementAuditLog');
 const NotePlaylist = require('../models/NotePlaylist');
@@ -2351,7 +2352,7 @@ router.post('/payments/:orderId/reject', async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// Custom Practice Builder Config (₹99 default, editable by Admin)
+// Custom Practice Builder Config (Admin-editable pricing, offers & limits)
 // ---------------------------------------------------------------------------
 
 router.get('/practice/config', async (_req, res) => {
@@ -2365,24 +2366,78 @@ router.get('/practice/config', async (_req, res) => {
         isEnabled: true,
       });
     }
-    return res.json({ config: cfg });
+    const auditLogs = await PricingAuditLog.find()
+      .sort({ timestamp: -1 })
+      .limit(10)
+      .populate('adminId', 'name email')
+      .lean();
+
+    return res.json({ config: cfg, auditLogs });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to load practice config', error: err.message });
   }
 });
 
-router.put('/practice/config', async (req, res) => {
+async function handleUpdatePracticeConfig(req, res) {
   try {
-    const { priceInr, dailyTestLimit, isEnabled } = req.body;
+    const {
+      priceInr,
+      compareAtPriceInr,
+      offerLabel,
+      offerEndsAt,
+      dailyTestLimit,
+      isEnabled,
+      reason = '',
+    } = req.body;
+
+    let existing = await PracticeBuilderConfig.findOne({ key: 'default' });
+    if (!existing) {
+      existing = await PracticeBuilderConfig.create({
+        key: 'default',
+        priceInr: 99,
+        dailyTestLimit: 10,
+        isEnabled: true,
+      });
+    }
+
     const updates = { updatedBy: req.user._id };
 
     if (priceInr !== undefined) {
       const parsedPrice = Number(priceInr);
-      if (!Number.isFinite(parsedPrice) || parsedPrice < 1) {
-        return res.status(400).json({ message: 'priceInr must be at least ₹1' });
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 1 || parsedPrice > 50000) {
+        return res.status(400).json({ message: 'priceInr must be between ₹1 and ₹50,000' });
       }
       updates.priceInr = Math.round(parsedPrice);
     }
+
+    if (compareAtPriceInr !== undefined) {
+      if (compareAtPriceInr === null || compareAtPriceInr === '') {
+        updates.compareAtPriceInr = null;
+      } else {
+        const parsedMrp = Number(compareAtPriceInr);
+        if (!Number.isFinite(parsedMrp) || parsedMrp < 1 || parsedMrp > 100000) {
+          return res.status(400).json({ message: 'compareAtPriceInr must be between ₹1 and ₹1,00,000' });
+        }
+        updates.compareAtPriceInr = Math.round(parsedMrp);
+      }
+    }
+
+    if (offerLabel !== undefined) {
+      updates.offerLabel = String(offerLabel || '').trim().slice(0, 40);
+    }
+
+    if (offerEndsAt !== undefined) {
+      if (!offerEndsAt) {
+        updates.offerEndsAt = null;
+      } else {
+        const dt = new Date(offerEndsAt);
+        if (Number.isNaN(dt.getTime())) {
+          return res.status(400).json({ message: 'Invalid offerEndsAt date' });
+        }
+        updates.offerEndsAt = dt;
+      }
+    }
+
     if (dailyTestLimit !== undefined) {
       const parsedLimit = Number(dailyTestLimit);
       if (!Number.isFinite(parsedLimit) || parsedLimit < 1 || parsedLimit > 50) {
@@ -2390,6 +2445,7 @@ router.put('/practice/config', async (req, res) => {
       }
       updates.dailyTestLimit = Math.round(parsedLimit);
     }
+
     if (isEnabled !== undefined) {
       updates.isEnabled = Boolean(isEnabled);
     }
@@ -2400,11 +2456,37 @@ router.put('/practice/config', async (req, res) => {
       { upsert: true, new: true }
     ).populate('updatedBy', 'name email');
 
-    return res.json({ config: updated });
+    const auditTime = new Date();
+    const auditReason = String(reason || '').trim();
+    await PricingAuditLog.create({
+      adminId: req.user._id,
+      oldPriceInr: Number(existing.priceInr || 99),
+      newPriceInr: Number(updated.priceInr || 99),
+      oldCompareAtPriceInr: existing.compareAtPriceInr ?? null,
+      newCompareAtPriceInr: updated.compareAtPriceInr ?? null,
+      offerLabel: updated.offerLabel || '',
+      offerEndsAt: updated.offerEndsAt || null,
+      reason: auditReason,
+      timestamp: auditTime,
+    });
+    console.info(
+      `[PricingAudit] adminId=${req.user._id} oldPrice=${existing.priceInr} newPrice=${updated.priceInr} offer=${JSON.stringify(updated.offerLabel || '')} timestamp=${auditTime.toISOString()} reason=${JSON.stringify(auditReason)}`
+    );
+
+    const auditLogs = await PricingAuditLog.find()
+      .sort({ timestamp: -1 })
+      .limit(10)
+      .populate('adminId', 'name email')
+      .lean();
+
+    return res.json({ config: updated, auditLogs });
   } catch (err) {
     return res.status(500).json({ message: 'Failed to update practice config', error: err.message });
   }
-});
+}
+
+router.put('/practice/config', handleUpdatePracticeConfig);
+router.patch('/practice/config', handleUpdatePracticeConfig);
 
 // ---------------------------------------------------------------------------
 // Admin-Controlled Granular Student Entitlements
