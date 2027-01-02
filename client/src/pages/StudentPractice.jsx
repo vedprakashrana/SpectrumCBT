@@ -358,9 +358,20 @@ export default function StudentPractice() {
                   ? 'Currently Unavailable'
                   : paying
                     ? 'Opening Razorpay...'
-                    : meta.checkoutState === 'failed' || meta.checkoutState === 'cancelled'
-                      ? `Retry Payment — ₹${meta.priceInr}`
-                      : `Unlock Custom Practice — ₹${meta.priceInr}`}
+                    : (
+                        <>
+                          <span>
+                            {meta.checkoutState === 'failed' || meta.checkoutState === 'cancelled'
+                              ? `Retry Payment — ₹${meta.priceInr}`
+                              : `Unlock Custom Practice — ₹${meta.priceInr}`}
+                          </span>
+                          {meta.compareAtPriceInr > meta.priceInr && (
+                            <span className="line-through text-white/75 font-medium">
+                              ₹{meta.compareAtPriceInr}
+                            </span>
+                          )}
+                        </>
+                      )}
               </button>
               <Link
                 to="/student/tests"

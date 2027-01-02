@@ -2430,7 +2430,10 @@ async function handleUpdatePracticeConfig(req, res) {
       if (!offerEndsAt) {
         updates.offerEndsAt = null;
       } else {
-        const dt = new Date(offerEndsAt);
+        const rawStr = String(offerEndsAt).trim();
+        const dt = /^\d{4}-\d{2}-\d{2}$/.test(rawStr)
+          ? new Date(`${rawStr}T23:59:59.999Z`)
+          : new Date(rawStr);
         if (Number.isNaN(dt.getTime())) {
           return res.status(400).json({ message: 'Invalid offerEndsAt date' });
         }

@@ -930,7 +930,9 @@ export default function AdminDashboard() {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Price (₹ INR)</label>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Selling / Offer Price (₹)
+            </label>
             <input
               type="number"
               min="1"
@@ -942,12 +944,14 @@ export default function AdminDashboard() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">MRP / Strike (₹)</label>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Original MRP / Strike (₹)
+            </label>
             <input
               type="number"
               min="1"
               max="100000"
-              placeholder="e.g. 199"
+              placeholder="Higher than price, e.g. 199"
               value={pricingForm.compareAtPriceInr}
               onChange={(e) =>
                 setPricingForm((prev) => ({ ...prev, compareAtPriceInr: e.target.value }))
@@ -989,6 +993,13 @@ export default function AdminDashboard() {
             </label>
           </div>
         </div>
+
+        {pricingForm.compareAtPriceInr !== '' &&
+          Number(pricingForm.compareAtPriceInr) <= Number(pricingForm.priceInr) && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">
+              Note: Original MRP (₹{pricingForm.compareAtPriceInr}) must be higher than Selling Price (₹{pricingForm.priceInr}) to show a strike-through discount.
+            </p>
+          )}
       </form>
 
       {/* Student Accounts & Premium Overview */}
