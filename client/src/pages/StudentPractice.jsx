@@ -261,8 +261,22 @@ export default function StudentPractice() {
       navItems={STUDENT_NAV_ITEMS}
     >
       {error && (
-        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {error}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{error}</span>
+          {(difficulty !== 'all' || pyqOnly) && (
+            <button
+              type="button"
+              onClick={() => {
+                setDifficulty('all');
+                setPyqOnly(false);
+                setYear('');
+                setError('');
+              }}
+              className="rounded-lg border border-red-300 bg-white px-3 py-1 text-xs font-bold text-red-700 hover:bg-red-100"
+            >
+              Reset Filters
+            </button>
+          )}
         </div>
       )}
 

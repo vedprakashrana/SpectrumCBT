@@ -212,7 +212,11 @@ router.post('/generate', async (req, res) => {
       baseMatch.difficulty = difficulty;
     }
     if (pyqOnly) {
-      baseMatch.isPYQ = true;
+      baseMatch.$or = [
+        { isPYQ: true },
+        { category: 'PYQ' },
+        { source: { $regex: 'pyq', $options: 'i' } },
+      ];
       if (year && String(year).trim()) {
         baseMatch.source = { $regex: String(year).trim(), $options: 'i' };
       }
@@ -273,8 +277,23 @@ router.post('/generate', async (req, res) => {
     }
 
     if (sampledQuestions.length === 0) {
+      // Fall back to all difficulties if difficulty filter caused empty match
+      if (baseMatch.difficulty) {
+        const relaxedMatch = { ...baseMatch };
+        delete relaxedMatch.difficulty;
+        sampledQuestions = await Question.aggregate([
+          { $match: relaxedMatch },
+          { $sample: { size: requestedCount } },
+        ]);
+      }
+    }
+
+    if (sampledQuestions.length === 0) {
+      const reasonMsg = pyqOnly
+        ? 'No PYQ-tagged questions found in these chapters. Uncheck "PYQ Only" to practice all available questions.'
+        : 'No questions found in Question Bank matching these filters. Try broadening your selection.';
       return res.status(404).json({
-        message: 'No questions found in Question Bank matching these filters. Try broadening your selection.',
+        message: reasonMsg,
       });
     }
 
